@@ -24,6 +24,8 @@ header{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-
 header h1{font-size:17px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #status{font-size:13px;color:var(--mute);padding:6px 12px;background:#0f1922;display:flex;gap:12px;flex-wrap:wrap}
 #status b{color:var(--ink);font-weight:600}
+#diag{display:none;background:#000;color:#9f9;font:12px/1.4 ui-monospace,monospace;padding:6px 12px;white-space:pre-wrap}
+#diag.show{display:block}
 #why{display:none;background:#ffd60a;color:#111;font-size:14px;padding:8px 12px;line-height:1.35}
 #why.show{display:block}
 #why button{margin-top:6px;background:#111;color:#fff;border:0;min-height:36px;padding:6px 12px;font-size:14px}
@@ -120,6 +122,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <input type="file" id="fileIn" accept="image/*,application/pdf,.pdf" hidden>
   <p class="small" id="loadMsg"></p>
   <p class="small" id="offMsg"></p>
+  <p class="small">Phiên bản 5 (18/12/2026)</p>
 </section>
 
 <!-- MAP -->
@@ -136,6 +139,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
     <span id="stGpsWrap">GPS <b id="stGps">--</b></span>
   </div>
   <div id="why"></div>
+  <div id="diag"></div>
   <div id="mapWrap">
     <canvas id="map"></canvas>
     <button id="fixBtn">Sửa vị trí</button>
@@ -204,12 +208,14 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <label for="sAskNote">Ghi chú sau mỗi lần chụp</label>
   <select id="sAskNote"><option value="1">Hỏi ghi chú ngay sau khi chụp</option><option value="0">Không hỏi, thêm sau trong mục Ảnh</option></select>
   <div class="row"><button id="sClearAnch">Xóa điểm neo GPS</button><button id="sNewPlan">Đổi mặt bằng</button></div>
+  <div class="row"><button id="sDiag">Xem dữ liệu cảm biến</button></div>
+  <p class="small">Phiên bản 5 (18/12/2026)</p>
   <div class="row"><button id="sClose" class="pri">Xong</button></div>
 </div></div>
 
 <div class="sheet" id="scaleSheet"><div>
   <h2>Khoảng cách thực</h2>
-  <p>Hai điểm anh vừa chạm cách nhau bao nhiêu ngoài thực tế? Nhập đúng con số ghi trên bản vẽ và chọn đơn vị.</p>
+  <p>Hai điểm anh vừa chạm cách nhau bao nhiêu ngoài thực tế? <b>Đơn vị mặc định là mm (milimét)</b>, đúng như kích thước ghi trên bản vẽ, ví dụ gõ 7475. Muốn nhập theo mét (ví dụ 7,475) thì đổi ô bên phải sang m.</p>
   <div style="display:flex;gap:8px">
     <input id="scaleM" type="number" step="any" min="0" inputmode="decimal" placeholder="Ví dụ 7475" style="flex:1">
     <select id="scaleU" style="width:110px"><option value="0.001">mm</option><option value="0.01">cm</option><option value="1">m</option></select>
@@ -626,7 +632,7 @@ function onOri(e, absolute){
 }
 
 /* ============ step detection (PDR) ============ */
-let accF = 9.8, accBase = 9.8, lastStep = 0, rising = false, peak = 0;
+let accF = 9.8, accBase = 9.8, lastStep = 0, rising = false, peak = 0, env = 1, lastD = 0, thr = 0.6;
 function onMotion(e){
   const a = e.accelerationIncludingGravity; if(!a || a.x==null) return;
   const m = Math.hypot(a.x,a.y,a.z);
@@ -634,8 +640,11 @@ function onMotion(e){
   accBase += (m-accBase)*0.02;     // gravity baseline
   const d = accF - accBase, now = Date.now();
   motionN++;
-  if(d > 0.6){ rising = true; peak = Math.max(peak,d); }
-  else if(rising && d < 0.1){
+  lastD = d;
+  env = Math.max(Math.abs(d), env*0.995);           // recent swing size, slowly forgotten
+  thr = Math.max(0.35, Math.min(1.2, env*0.45));     // adapts to how firmly the phone is held
+  if(d > thr){ rising = true; peak = Math.max(peak,d); }
+  else if(rising && d < thr*0.2){
     rising = false;
     if(now-lastStep > 250 && peak < 15){ lastStep = now; liveSteps++; onStep(); }
     peak = 0;
@@ -719,7 +728,20 @@ function updateStatus(){
   $('stGps').textContent = gps ? ('±'+Math.round(gps.acc)+' m') : (gpsWatch!=null?'đang tìm':'tắt');
 }
 setInterval(()=>{ if($('main').classList.contains('show')){ draw(); updateStatus(); } }, 150);
-let whyKey = '';
+let whyKey = '', diagOn = false, mPrev = 0, mRate = 0;
+setInterval(()=>{ mRate = motionN - mPrev; mPrev = motionN; }, 1000);
+$('status').onclick = ()=>{ diagOn = !diagOn; $('diag').classList.toggle('show', diagOn); requestAnimationFrame(resizeMap); };
+$('sDiag').onclick = ()=>{ closeSheet('setSheet'); diagOn = true; $('diag').classList.add('show'); requestAnimationFrame(resizeMap); };
+setInterval(()=>{
+  if(!diagOn) return;
+  const px = S.pxPerM ? (S.stepLen*S.pxPerM).toFixed(1) : '-';
+  $('diag').textContent =
+    `Cảm biến: ${sensorsOn?'bật':'CHƯA BẬT'} · chuyển động ${mRate} lần/giây · la bàn ${oriN?'có':'KHÔNG'}\n` +
+    `Rung: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · bước đếm ${liveSteps}\n` +
+    `Theo dõi: ${S.tracking?'ĐANG BẬT':'tắt'} · nguồn ${useGps()?'GPS':'bước'} · vị trí ${S.pos?'có':'KHÔNG'} · căn hướng ${S.headOffset!=null?'có':'KHÔNG'}\n` +
+    `Tỷ lệ: ${S.pxPerM?S.pxPerM.toFixed(3)+' điểm ảnh/m, mặt bằng rộng '+(S.planW/S.pxPerM).toFixed(1)+' m':'CHƯA ĐẶT'} · 1 bước = ${S.stepLen} m = ${px} điểm ảnh\n` +
+    `Bấm vào thanh trạng thái để ẩn.`;
+}, 250);
 function showWhy(){
   let t = '', btn = null;
   const waited = sensorsOn && Date.now()-sensorT0 > 3000;
