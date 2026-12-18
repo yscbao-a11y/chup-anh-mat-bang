@@ -122,7 +122,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <input type="file" id="fileIn" accept="image/*,application/pdf,.pdf" hidden>
   <p class="small" id="loadMsg"></p>
   <p class="small" id="offMsg"></p>
-  <p class="small">Phiên bản 7 (18/12/2026)</p>
+  <p class="small">Phiên bản 8 (18/12/2026)</p>
 </section>
 
 <!-- MAP -->
@@ -189,6 +189,8 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
 <!-- SHEETS -->
 <div class="sheet" id="setSheet"><div>
   <h2>Cài đặt</h2>
+  <label for="sSens">Độ nhạy đếm bước</label>
+  <select id="sSens"><option value="high">Cao (đi chậm, cầm máy chắc tay)</option><option value="mid">Vừa</option><option value="low">Thấp (hay đếm thừa bước)</option></select>
   <label for="sStep">Chiều dài một bước chân (m)</label>
   <input id="sStep" type="number" step="0.05" min="0.3" max="1.2" value="0.70" inputmode="decimal">
   <label>Tỷ lệ mặt bằng</label>
@@ -209,7 +211,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <select id="sAskNote"><option value="1">Hỏi ghi chú ngay sau khi chụp</option><option value="0">Không hỏi, thêm sau trong mục Ảnh</option></select>
   <div class="row"><button id="sClearAnch">Xóa điểm neo GPS</button><button id="sNewPlan">Đổi mặt bằng</button></div>
   <div class="row"><button id="sDiag">Xem dữ liệu cảm biến</button></div>
-  <p class="small">Phiên bản 7 (18/12/2026)</p>
+  <p class="small">Phiên bản 8 (18/12/2026)</p>
   <div class="row"><button id="sClose" class="pri">Xong</button></div>
 </div></div>
 
@@ -314,7 +316,7 @@ let gps = null;         // {lat,lon,acc,t}
 let gpsT = null;        // similarity transform from local meters → plan
 let photoCount = 0;
 let curPid = null, projects = [];
-const DEF = {pos:null,headOffset:null,pxPerM:null,stepLen:0.7,fov:65,inset:'full',insetPct:30,gpsMode:'off',project:'',anchors:[],planName:'',marks:[],askNote:true,lastFix:null,trail:[],steps:0};
+const DEF = {pos:null,headOffset:null,pxPerM:null,stepLen:0.7,fov:65,inset:'full',insetPct:30,gpsMode:'off',project:'',anchors:[],planName:'',marks:[],askNote:true,sens:'mid',lastFix:null,trail:[],steps:0};
 const KEYS = Object.keys(DEF);
 function saveState(){
   if(!curPid) return;
@@ -632,38 +634,41 @@ function onOri(e, absolute){
 }
 
 /* ============ step detection (PDR) ============ */
-// Step detection: only counts real walking.
-// - uses the up/down part of the acceleration (along gravity), so turning the phone does not count
-// - ignores everything while the phone is rotating fast (turning around, aiming the camera)
-// - a step must follow the previous one within 0.3–1.4 s, and 4 regular steps in a row are needed
-//   before any of them move the dot (a shake or a turn gives at most 1–2)
-let gx = 0, gy = 0, gz = 9.8, vF = 0, lastStep = 0, rising = false, peak = 0, env = 1.5, lastD = 0, thr = 1;
-let lastRot = 0, streak = 0, pending = 0, lastCand = 0;
-const ROT_LIMIT = 70, STREAK_NEED = 4;
+// Step detection.
+// - measures the up/down bounce of walking (acceleration along gravity)
+// - turning on the spot (fast rotation around the vertical) and tilting/twisting the phone are ignored,
+//   but the normal pitch wobble of a phone carried while walking is not
+// - steps must come 0.28–1.5 s apart, and 3 in a row are needed before the dot moves
+let gx = 0, gy = 0, gz = 9.8, vF = 0, rising = false, peak = 0, env = 1.2, lastD = 0, thr = 0.6;
+let lastTurn = 0, lastTilt = 0, streak = 0, pending = 0, lastCand = 0, yawNow = 0, tiltNow = 0;
+const SENS = {high:0.4, mid:0.6, low:0.9};
 function onMotion(e){
   const a = e.accelerationIncludingGravity; if(!a || a.x==null) return;
   const now = Date.now(); motionN++;
-  // slow average = gravity direction
   gx += (a.x-gx)*0.04; gy += (a.y-gy)*0.04; gz += (a.z-gz)*0.04;
-  const gm = Math.hypot(gx,gy,gz) || 9.8;
-  const v = (a.x*gx + a.y*gy + a.z*gz)/gm - gm;     // vertical acceleration without gravity
-  vF += (v-vF)*0.3;
+  const gm = Math.hypot(gx,gy,gz) || 9.8, am = Math.hypot(a.x,a.y,a.z) || 9.8;
+  // how far the phone is tilted away from its recent position (degrees)
+  tiltNow = Math.acos(Math.max(-1, Math.min(1, (a.x*gx+a.y*gy+a.z*gz)/(am*gm)))) * R2D;
+  if(tiltNow > 25) lastTilt = now;
+  // turning speed around the vertical axis (degrees per second)
   const r = e.rotationRate;
-  if(r && Math.hypot(r.alpha||0, r.beta||0, r.gamma||0) > ROT_LIMIT) lastRot = now;
+  if(r){ yawNow = Math.abs(((r.beta||0)*gx + (r.gamma||0)*gy + (r.alpha||0)*gz)/gm); if(yawNow > 100) lastTurn = now; }
+  const v = (a.x*gx + a.y*gy + a.z*gz)/gm - gm;
+  vF += (v-vF)*0.3;
   lastD = vF;
   env = Math.max(Math.abs(vF), env*0.997);
-  thr = Math.max(0.9, Math.min(2.5, env*0.5));
+  thr = Math.max(SENS[S.sens]||0.6, Math.min(2.2, env*0.4));
   if(vF > thr){ rising = true; peak = Math.max(peak, vF); }
-  else if(rising && vF < thr*0.3){
+  else if(rising && vF < thr*0.25){
     rising = false;
     const p = peak; peak = 0;
-    if(now - lastRot < 400 || p > 20){ streak = 0; pending = 0; return; }   // rotating or a knock
+    if(now - lastTurn < 300 || now - lastTilt < 300 || p > 20) return;   // turning, tilting or a knock
     const dt = now - lastCand;
-    if(dt < 300) return;                     // too fast to be a step
+    if(dt < 280) return;
     lastCand = now;
-    if(dt > 1400){ streak = 1; pending = 1; return; }
+    if(dt > 1500){ streak = 1; pending = 1; return; }
     streak++;
-    if(streak < STREAK_NEED){ pending++; return; }
+    if(streak < 3){ pending++; return; }
     const n = pending + 1; pending = 0;
     for(let i=0;i<n;i++){ liveSteps++; onStep(); }
   }
@@ -765,7 +770,8 @@ setInterval(()=>{
   const px = S.pxPerM ? (S.stepLen*S.pxPerM).toFixed(1) : '-';
   $('diag').textContent =
     `Cảm biến: ${sensorsOn?'bật':'CHƯA BẬT'} · chuyển động ${mRate} lần/giây · la bàn ${oriN?'có':'KHÔNG'}\n` +
-    `Rung dọc: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · ${Date.now()-lastRot<400?'ĐANG XOAY (bỏ qua)':'không xoay'} · chuỗi ${streak} · bước đếm ${liveSteps}\n` +
+    `Nhún: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · chuỗi ${streak} · bước đếm ${liveSteps}\n` +
+    `Xoay ngang ${Math.round(yawNow)}°/s${Date.now()-lastTurn<300?' (ĐANG QUAY, bỏ qua)':''} · nghiêng ${Math.round(tiltNow)}°${Date.now()-lastTilt<300?' (ĐANG NGHIÊNG, bỏ qua)':''}\n` +
     `Theo dõi: ${S.tracking?'ĐANG BẬT':'tắt'} · nguồn ${useGps()?'GPS':'bước'} · vị trí ${S.pos?'có':'KHÔNG'} · căn hướng ${S.headOffset!=null?'có':'KHÔNG'}\n` +
     `GPS: ${S.gpsMode==='on'?'bật':'tắt'} · điểm neo ${S.anchors.length} · ${gpsT?'đã khớp mặt bằng':'chưa khớp'}\n` +
     `Tỷ lệ: ${S.pxPerM?S.pxPerM.toFixed(3)+' điểm ảnh/m, mặt bằng rộng '+(S.planW/S.pxPerM).toFixed(1)+' m':'CHƯA ĐẶT'} · 1 bước = ${S.stepLen} m = ${px} điểm ảnh\n` +
@@ -794,7 +800,7 @@ function showWhy(){
 function openSheet(id){ $(id).classList.add('show'); $(id).dataset.t = Date.now(); }
 function closeSheet(id){ $(id).classList.remove('show'); }
 function syncSettingsUI(){
-  $('sStep').value = S.stepLen; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||''; $('sAskNote').value = S.askNote===false?'0':'1';
+  $('sStep').value = S.stepLen; $('sSens').value = S.sens||'mid'; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||''; $('sAskNote').value = S.askNote===false?'0':'1';
   $('anchorN').textContent = S.anchors.length;
   $('scaleTxt').textContent = S.pxPerM ? (`Đã đặt: cả mặt bằng rộng khoảng ${(S.planW/S.pxPerM).toFixed(1)} m.` + (gpsT?' (tính từ GPS)':'')) : 'Chưa đặt tỷ lệ. Cần đặt để app biết mỗi bước đi bao xa trên mặt bằng.';
 }
@@ -803,7 +809,7 @@ $('sClose').onclick = ()=>{
   S.stepLen = Math.min(1.2,Math.max(.3, parseFloat($('sStep').value)||.7));
   S.fov = Math.min(120,Math.max(20, parseFloat($('sFov').value)||65));
   S.inset = $('sInset').value; S.insetPct = Math.min(50,Math.max(15, parseFloat($('sSize').value)||30));
-  S.gpsMode = $('sGps').value; S.project = $('sProject').value.trim(); S.askNote = $('sAskNote').value==='1';
+  S.sens = $('sSens').value; S.gpsMode = $('sGps').value; S.project = $('sProject').value.trim(); S.askNote = $('sAskNote').value==='1';
   const pr = projects.find(x=>x.id===curPid); if(pr && S.project && pr.name!==S.project){ pr.name = S.project; saveProjects(); }
   $('planName').textContent = S.project || S.planName || 'Mặt bằng';
   saveState(); closeSheet('setSheet'); draw();
