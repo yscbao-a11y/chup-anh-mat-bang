@@ -52,11 +52,23 @@ nav svg{width:22px;height:22px}
 #cam{background:#000}
 #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #mini{position:absolute;right:calc(env(safe-area-inset-right) + 10px);top:calc(env(safe-area-inset-top) + 10px);width:42vw;max-width:300px;border:2px solid #fff;border-radius:6px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.5)}
-#camInfo{position:absolute;left:10px;top:calc(env(safe-area-inset-top) + 10px);background:rgba(0,0,0,.55);color:#fff;border-radius:10px;padding:6px 10px;font-size:14px;max-width:50vw}
+#camInfo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:absolute;left:10px;top:calc(env(safe-area-inset-top) + 10px);background:rgba(0,0,0,.55);color:#fff;border-radius:10px;padding:6px 10px;font-size:14px;max-width:50vw}
 #camBar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:16px 16px calc(env(safe-area-inset-bottom) + 20px);background:linear-gradient(transparent,rgba(0,0,0,.6))}
 #shutter{width:76px;height:76px;border-radius:50%;background:#fff;border:6px solid rgba(255,255,255,.45);background-clip:padding-box;padding:0}
 #shutter:active{transform:scale(.94)}
 #camBar button.sm{background:rgba(0,0,0,.5);border-color:rgba(255,255,255,.3);color:#fff;min-width:84px}
+#camTools{position:absolute;left:10px;top:calc(env(safe-area-inset-top) + 56px);display:flex;flex-direction:column;gap:8px}
+#camTools button,#camPanel button{background:rgba(0,0,0,.55);border-color:rgba(255,255,255,.3);color:#fff;font-size:14px;padding:8px 12px}
+#camTools button.on,#camPanel button.on{background:#0a84ff;border-color:#0a84ff}
+#camPanel{position:absolute;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 120px);background:rgba(0,0,0,.72);color:#fff;border-radius:14px;padding:10px 14px;display:none;max-height:45vh;overflow:auto}
+#camPanel.show{display:block}
+#camPanel .ctl{margin:8px 0}
+#camPanel .ctl div{display:flex;justify-content:space-between;font-size:14px;margin-bottom:2px}
+#camPanel input[type=range]{width:100%;padding:0;height:32px;background:none;border:0;accent-color:#ff3b30}
+#camPanel .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+#camPanel .btns button{flex:1}
+#camPanel p{font-size:13px;color:#ccc;margin:6px 0}
+#focusRing{position:absolute;width:70px;height:70px;margin:-35px 0 0 -35px;border:2px solid #ffd60a;border-radius:8px;display:none;pointer-events:none}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
 #camErr{position:absolute;left:16px;right:16px;top:40%;color:#fff;text-align:center;display:none}
 /* gallery */
@@ -123,6 +135,12 @@ nav svg{width:22px;height:22px}
   <canvas id="mini"></canvas>
   <div id="camInfo"></div>
   <div id="camErr"></div>
+  <div id="focusRing"></div>
+  <div id="camTools">
+    <button id="camAdj">Chỉnh camera</button>
+    <button id="camNative">Camera gốc</button>
+  </div>
+  <div id="camPanel"></div>
   <div id="flash"></div>
   <div id="camBar">
     <button class="sm" id="camBack">Mặt bằng</button>
@@ -596,13 +614,7 @@ $('shutterNav').onclick = openCam;
 async function openCam(){
   if(!S.pos){ toast('Đặt vị trí trước đã'); return startMode('pos'); }
   ensureSensors(); show('cam'); $('camErr').style.display='none';
-  try{
-    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:3840}, height:{ideal:2160}}, audio:false});
-    $('video').srcObject = stream; await $('video').play().catch(()=>{});
-  }catch(err){
-    $('camErr').style.display='block';
-    $('camErr').textContent = 'Không mở được camera trong app ('+err.name+'). Bấm nút chụp để dùng camera của máy.';
-  }
+  await startStream();
   const mini = $('mini');
   const tick = ()=>{
     const W = Math.round(mini.clientWidth*(devicePixelRatio||1)); if(!W) return;
@@ -616,22 +628,145 @@ async function openCam(){
 }
 function closeCam(){
   clearInterval(miniTimer); if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
-  $('video').srcObject = null;
+  $('video').srcObject = null; $('camPanel').classList.remove('show'); $('camAdj').classList.remove('on');
 }
+async function startStream(){
+  if(stream && stream.getVideoTracks()[0]?.readyState==='live') return;
+  $('camErr').style.display='none';
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:3840}, height:{ideal:2160}}, audio:false});
+    $('video').srcObject = stream; await $('video').play().catch(()=>{});
+    track = stream.getVideoTracks()[0];
+    imgCap = window.ImageCapture ? new ImageCapture(track) : null;
+    photoCaps = null; if(imgCap) imgCap.getPhotoCapabilities().then(c=>{ photoCaps=c; buildPanel(); }).catch(()=>{});
+    await reapplyCam(); buildPanel();
+  }catch(err){
+    stream = null; track = null;
+    $('camErr').style.display='block';
+    $('camErr').textContent = 'Không mở được camera trong app ('+err.name+'). Bấm nút chụp hoặc "Camera gốc" để dùng camera của máy.';
+  }
+}
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && $('cam').classList.contains('show')) startStream(); });
+
+/* ---- camera adjustments (only what this phone's browser supports) ---- */
+let track = null, imgCap = null, photoCaps = null;
+const camSet = {};       // remembered values: zoom, exposureCompensation, focusDistance, colorTemperature, iso, exposureTime, torch, focusMode, whiteBalanceMode, exposureMode, flash, maxRes
+try{ Object.assign(camSet, JSON.parse(localStorage.getItem('camSet')||'{}')); }catch(e){}
+const saveCamSet = ()=>{ try{ localStorage.setItem('camSet', JSON.stringify(camSet)); }catch(e){} };
+const caps = ()=> (track && track.getCapabilities) ? track.getCapabilities() : {};
+async function applyC(obj){ try{ await track.applyConstraints({advanced:[obj]}); return true; }catch(e){ return false; } }
+async function reapplyCam(){
+  if(!track) return; const c = caps(), o = {};
+  for(const k of ['zoom','exposureCompensation','colorTemperature','focusDistance','iso','exposureTime']) if(camSet[k]!=null && c[k]) o[k]=camSet[k];
+  for(const k of ['focusMode','whiteBalanceMode','exposureMode']) if(camSet[k] && c[k]?.includes(camSet[k])) o[k]=camSet[k];
+  if(camSet.torch && c.torch) o.torch = true;
+  if(Object.keys(o).length) await applyC(o);
+}
+const SL = {
+  zoom:['Thu phóng', v=>v.toFixed(1)+'x'],
+  exposureCompensation:['Độ sáng (bù phơi sáng)', v=>(v>0?'+':'')+v.toFixed(1)+' EV'],
+  iso:['ISO', v=>Math.round(v)],
+  exposureTime:['Tốc độ màn trập', v=>'1/'+Math.round(10000/v)+' s'],
+  focusDistance:['Khoảng lấy nét (chỉnh tay)', v=>v.toFixed(2)],
+  colorTemperature:['Cân bằng trắng', v=>Math.round(v)+' K'],
+};
+function buildPanel(){
+  const P = $('camPanel'); P.innerHTML=''; if(!track){ return; }
+  const c = caps(), st = track.getSettings ? track.getSettings() : {};
+  const btnRow = (items)=>{ const r=document.createElement('div'); r.className='btns'; items.forEach(([t,on,fn])=>{ const b=document.createElement('button'); b.textContent=t; if(on) b.classList.add('on'); b.onclick=async()=>{ await fn(); buildPanel(); }; r.appendChild(b); }); P.appendChild(r); };
+  const slider = (k, after)=>{
+    const r = c[k]; if(!r || r.max==null || r.max<=r.min) return;
+    const d=document.createElement('div'); d.className='ctl';
+    const lab=document.createElement('div'), name=document.createElement('span'), val=document.createElement('b');
+    name.textContent=SL[k][0]; lab.append(name,val);
+    const inp=document.createElement('input'); inp.type='range'; inp.min=r.min; inp.max=r.max; inp.step=r.step||((r.max-r.min)/100);
+    inp.value = st[k]!=null ? st[k] : (camSet[k]!=null?camSet[k]:r.min); val.textContent=SL[k][1](+inp.value);
+    let busy=false;
+    inp.oninput=async()=>{ const v=+inp.value; val.textContent=SL[k][1](v); camSet[k]=v; if(busy) return; busy=true; const o={[k]:v}; if(after) Object.assign(o,after); await applyC(o); busy=false; saveCamSet(); };
+    d.append(lab,inp); P.appendChild(d);
+  };
+  let any = false;
+  const mark = ()=>{ any = true; };
+  if(c.zoom){ slider('zoom'); mark(); }
+  if(c.exposureCompensation){ slider('exposureCompensation'); mark(); }
+  if(c.torch || photoCaps?.fillLightMode?.includes('flash')){
+    const items=[];
+    if(c.torch) items.push(['Đèn: '+(camSet.torch?'bật':'tắt'), camSet.torch, async()=>{ camSet.torch=!camSet.torch; await applyC({torch:camSet.torch}); saveCamSet(); }]);
+    if(photoCaps?.fillLightMode?.includes('flash')) items.push(['Flash khi chụp: '+(camSet.flash?'bật':'tắt'), camSet.flash, async()=>{ camSet.flash=!camSet.flash; if(camSet.flash) camSet.maxRes=true; saveCamSet(); }]);
+    btnRow(items); mark();
+  }
+  if(c.focusMode?.length>1){
+    const fm = st.focusMode || camSet.focusMode;
+    const items=[];
+    if(c.focusMode.includes('continuous')) items.push(['Lấy nét tự động', fm==='continuous', async()=>{ camSet.focusMode='continuous'; await applyC({focusMode:'continuous'}); saveCamSet(); }]);
+    if(c.focusMode.includes('manual') && c.focusDistance) items.push(['Lấy nét tay', fm==='manual', async()=>{ camSet.focusMode='manual'; await applyC({focusMode:'manual'}); saveCamSet(); }]);
+    if(items.length) btnRow(items);
+    if(fm==='manual') slider('focusDistance',{focusMode:'manual'});
+    mark();
+  }
+  if(c.whiteBalanceMode?.includes('manual') && c.colorTemperature){
+    const wm = st.whiteBalanceMode || camSet.whiteBalanceMode;
+    btnRow([['Cân bằng trắng tự động', wm!=='manual', async()=>{ camSet.whiteBalanceMode='continuous'; await applyC({whiteBalanceMode:'continuous'}); saveCamSet(); }],
+            ['Chỉnh tay', wm==='manual', async()=>{ camSet.whiteBalanceMode='manual'; await applyC({whiteBalanceMode:'manual'}); saveCamSet(); }]]);
+    if(wm==='manual') slider('colorTemperature',{whiteBalanceMode:'manual'});
+    mark();
+  }
+  if(c.exposureMode?.includes('manual') && (c.iso || c.exposureTime)){
+    const em = st.exposureMode || camSet.exposureMode;
+    btnRow([['Phơi sáng tự động', em!=='manual', async()=>{ camSet.exposureMode='continuous'; await applyC({exposureMode:'continuous'}); saveCamSet(); }],
+            ['ISO / tốc độ tay', em==='manual', async()=>{ camSet.exposureMode='manual'; await applyC({exposureMode:'manual'}); saveCamSet(); }]]);
+    if(em==='manual'){ if(c.iso) slider('iso',{exposureMode:'manual'}); if(c.exposureTime) slider('exposureTime',{exposureMode:'manual'}); }
+    mark();
+  }
+  if(imgCap){
+    btnRow([['Ảnh độ phân giải tối đa: '+(camSet.maxRes?'bật':'tắt'), camSet.maxRes, async()=>{ camSet.maxRes=!camSet.maxRes; saveCamSet(); }]]);
+    mark();
+  }
+  const note = document.createElement('p');
+  note.textContent = any
+    ? 'Khẩu độ của camera điện thoại là cố định nên không chỉnh được. Chạm vào khung hình để lấy nét tại điểm đó. Cần HDR, góc rộng 0.5x hay chế độ đêm thì dùng nút "Camera gốc".'
+    : 'Trình duyệt trên máy này không cho chỉnh camera (thường gặp trên iPhone). Bấm "Camera gốc" để chụp bằng camera của máy với đủ chế độ, ảnh vẫn được gắn mặt bằng.';
+  P.appendChild(note);
+}
+$('camAdj').onclick = ()=>{ const on = $('camPanel').classList.toggle('show'); $('camAdj').classList.toggle('on', on); if(on) buildPanel(); };
+// tap to focus / meter
+$('video').addEventListener('click', async e=>{
+  $('camPanel').classList.remove('show'); $('camAdj').classList.remove('on');
+  if(!track) return; const c = caps();
+  const r = $('video').getBoundingClientRect(), pt = {x:(e.clientX-r.left)/r.width, y:(e.clientY-r.top)/r.height};
+  const o = {};
+  if(c.pointsOfInterest || 'pointsOfInterest' in (track.getSettings?.()||{})) o.pointsOfInterest=[pt];
+  if(c.focusMode?.includes('single-shot')) o.focusMode='single-shot';
+  if(!Object.keys(o).length) return;
+  const f=$('focusRing'); f.style.left=e.clientX+'px'; f.style.top=e.clientY+'px'; f.style.display='block'; setTimeout(()=>f.style.display='none',900);
+  await applyC(o);
+  if(o.focusMode && camSet.focusMode==='continuous') setTimeout(()=>applyC({focusMode:'continuous'}), 3000);
+});
+let pendingSnap = null;
+$('camNative').onclick = ()=>{ pendingSnap = snapshotState(); $('nativeCam').click(); };
 $('camBack').onclick = ()=>{ closeCam(); show('main'); resizeMap(); };
 $('camGal').onclick = ()=>{ closeCam(); openGallery(); };
 $('shutter').onclick = async ()=>{
   const v = $('video');
-  if(!stream || !v.videoWidth){ $('nativeCam').click(); return; }
+  if(!stream || !v.videoWidth){ pendingSnap = snapshotState(); $('nativeCam').click(); return; }
   const snap = snapshotState();
-  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
-  c.getContext('2d').drawImage(v,0,0);
   $('flash').style.opacity=.8; setTimeout(()=>$('flash').style.opacity=0,120);
+  let c = null;
+  if(imgCap && camSet.maxRes){
+    try{
+      const opt = {}; if(photoCaps?.fillLightMode) opt.fillLightMode = camSet.flash && photoCaps.fillLightMode.includes('flash') ? 'flash' : 'off';
+      const blob = await imgCap.takePhoto(opt);
+      const img = await blobToImg(blob);
+      c = document.createElement('canvas'); c.width=img.naturalWidth; c.height=img.naturalHeight; c.getContext('2d').drawImage(img,0,0);
+      reapplyCam();
+    }catch(e){ c = null; }
+  }
+  if(!c){ c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v,0,0); }
   await finishPhoto(c, snap);
 };
 $('nativeCam').onchange = async e=>{
-  const f = e.target.files[0]; e.target.value=''; if(!f) return;
-  const snap = snapshotState();
+  const f = e.target.files[0]; e.target.value=''; const snap = pendingSnap || snapshotState(); pendingSnap = null; if(!f) return;
+  toast('Đang gắn mặt bằng vào ảnh...');
   const img = await blobToImg(f);
   const c = document.createElement('canvas'); c.width=img.naturalWidth; c.height=img.naturalHeight; c.getContext('2d').drawImage(img,0,0);
   await finishPhoto(c, snap);
