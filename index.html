@@ -209,8 +209,12 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
 
 <div class="sheet" id="scaleSheet"><div>
   <h2>Khoảng cách thực</h2>
-  <p>Hai điểm anh vừa chạm cách nhau bao nhiêu mét ngoài thực tế? (xem kích thước ghi trên bản vẽ)</p>
-  <input id="scaleM" type="number" step="0.1" min="0.1" inputmode="decimal" placeholder="Ví dụ 120">
+  <p>Hai điểm anh vừa chạm cách nhau bao nhiêu ngoài thực tế? Nhập đúng con số ghi trên bản vẽ và chọn đơn vị.</p>
+  <div style="display:flex;gap:8px">
+    <input id="scaleM" type="number" step="any" min="0" inputmode="decimal" placeholder="Ví dụ 7475" style="flex:1">
+    <select id="scaleU" style="width:110px"><option value="0.001">mm</option><option value="0.01">cm</option><option value="1">m</option></select>
+  </div>
+  <p class="small" id="scaleHint">Bản vẽ kiến trúc thường ghi kích thước bằng mm (7475 = 7,475 m).</p>
   <div class="row"><button id="scaleCancel">Hủy</button><button id="scaleOk" class="pri">Lưu tỷ lệ</button></div>
 </div></div>
 
@@ -557,14 +561,18 @@ function learnFromFix(p){
 }
 $('nDir').onclick = ()=> mode==='dir'?cancelMode():startMode('dir');
 $('sScale').onclick = ()=>{ closeSheet('setSheet'); startMode('scale1'); };
+$('scaleM').addEventListener('input', ()=>{ const v = parseFloat(String($('scaleM').value).replace(',','.')); if(v>=200) $('scaleU').value='0.001'; else if(v>0 && v<200 && $('scaleU').value==='0.001' && String($('scaleM').value).match(/[.,]/)) $('scaleU').value='1';
+  const m = v*parseFloat($('scaleU').value); $('scaleHint').textContent = v>0 ? `= ${m>=1?m.toFixed(2).replace(/\.?0+$/,''):m.toFixed(3)} m ngoài thực tế` : 'Bản vẽ kiến trúc thường ghi kích thước bằng mm (7475 = 7,475 m).'; });
+$('scaleU').onchange = ()=> $('scaleM').dispatchEvent(new Event('input'));
 $('scaleCancel').onclick = ()=>{ closeSheet('scaleSheet'); cancelMode(); };
 $('scaleOk').onclick = ()=>{
-  const m = parseFloat($('scaleM').value);
-  if(!(m>0) || scalePts.length<2){ toast('Nhập số mét hợp lệ'); return; }
+  const m = parseFloat(String($('scaleM').value).replace(',','.')) * parseFloat($('scaleU').value);
+  if(!(m>0) || scalePts.length<2){ toast('Nhập khoảng cách hợp lệ'); return; }
   const px = Math.hypot(scalePts[1].x-scalePts[0].x, scalePts[1].y-scalePts[0].y);
   S.pxPerM = px/m; closeSheet('scaleSheet'); cancelMode(); saveState(); syncSettingsUI(); fitGps();
-  toast('Đã lưu tỷ lệ: 1 m = ' + S.pxPerM.toFixed(2) + ' điểm ảnh');
-  setTimeout(autoTrack, 2300);
+  const wM = S.planW / S.pxPerM, hM = S.planH / S.pxPerM;
+  toast(`Đã lưu tỷ lệ. Cả mặt bằng rộng khoảng ${wM>=100?Math.round(wM):wM.toFixed(1)} m × ${hM>=100?Math.round(hM):hM.toFixed(1)} m.` + (wM<5||wM>5000?' Con số này có vẻ sai, anh kiểm tra lại đơn vị (mm hay m).':''), 5000);
+  setTimeout(autoTrack, 5100);
 };
 
 /* ============ sensors: heading ============ */
@@ -721,6 +729,7 @@ function showWhy(){
   else if(waited && !oriN) t = 'Trình duyệt này không nhận được la bàn. Hãy mở link bằng Chrome (hoặc Safari trên iPhone).';
   else if(!S.pos) { t = 'Chưa đặt vị trí đứng.'; btn = ['Đặt vị trí', ()=>startMode('pos')]; }
   else if(S.headOffset==null) { t = 'Chưa căn hướng nên chấm chưa biết đi về phía nào.'; btn = ['Căn hướng', ()=>startMode('dir')]; }
+  else if(S.pxPerM && !useGps() && S.planW/S.pxPerM > 3000) { t = `Tỷ lệ mặt bằng có vẻ sai: theo tỷ lệ này mặt bằng rộng tới ${(S.planW/S.pxPerM/1000).toFixed(1)} km nên mỗi bước chấm gần như không nhích. Có thể đã nhập số mm vào ô mét.`; btn = ['Đặt lại tỷ lệ', ()=>startMode('scale1')]; }
   else if(!S.pxPerM && !useGps()) { t = 'Chưa đặt tỷ lệ mặt bằng nên chấm chưa biết mỗi bước đi bao xa.'; btn = ['Đặt tỷ lệ', ()=>startMode('scale1')]; }
   else if(!S.tracking) { t = 'Đang tạm dừng theo dõi, chấm sẽ đứng yên.'; btn = ['Bắt đầu đi', ()=>$('nTrack').onclick()]; }
   const key = t + (btn?btn[0]:'');
@@ -736,7 +745,7 @@ function closeSheet(id){ $(id).classList.remove('show'); }
 function syncSettingsUI(){
   $('sStep').value = S.stepLen; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||''; $('sAskNote').value = S.askNote===false?'0':'1';
   $('anchorN').textContent = S.anchors.length;
-  $('scaleTxt').textContent = S.pxPerM ? ('Đã đặt: 1 m = ' + S.pxPerM.toFixed(2) + ' điểm ảnh trên mặt bằng.' + (gpsT?' (tính từ GPS)':'')) : 'Chưa đặt tỷ lệ. Cần đặt để app biết mỗi bước đi bao xa trên mặt bằng.';
+  $('scaleTxt').textContent = S.pxPerM ? (`Đã đặt: cả mặt bằng rộng khoảng ${(S.planW/S.pxPerM).toFixed(1)} m.` + (gpsT?' (tính từ GPS)':'')) : 'Chưa đặt tỷ lệ. Cần đặt để app biết mỗi bước đi bao xa trên mặt bằng.';
 }
 $('btnMenu').onclick = ()=>{ syncSettingsUI(); openSheet('setSheet'); };
 $('sClose').onclick = ()=>{
