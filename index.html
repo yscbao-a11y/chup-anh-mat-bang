@@ -122,7 +122,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <input type="file" id="fileIn" accept="image/*,application/pdf,.pdf" hidden>
   <p class="small" id="loadMsg"></p>
   <p class="small" id="offMsg"></p>
-  <p class="small">Phiên bản 5 (18/12/2026)</p>
+  <p class="small">Phiên bản 6 (18/12/2026)</p>
 </section>
 
 <!-- MAP -->
@@ -209,7 +209,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <select id="sAskNote"><option value="1">Hỏi ghi chú ngay sau khi chụp</option><option value="0">Không hỏi, thêm sau trong mục Ảnh</option></select>
   <div class="row"><button id="sClearAnch">Xóa điểm neo GPS</button><button id="sNewPlan">Đổi mặt bằng</button></div>
   <div class="row"><button id="sDiag">Xem dữ liệu cảm biến</button></div>
-  <p class="small">Phiên bản 5 (18/12/2026)</p>
+  <p class="small">Phiên bản 6 (18/12/2026)</p>
   <div class="row"><button id="sClose" class="pri">Xong</button></div>
 </div></div>
 
@@ -632,22 +632,40 @@ function onOri(e, absolute){
 }
 
 /* ============ step detection (PDR) ============ */
-let accF = 9.8, accBase = 9.8, lastStep = 0, rising = false, peak = 0, env = 1, lastD = 0, thr = 0.6;
+// Step detection: only counts real walking.
+// - uses the up/down part of the acceleration (along gravity), so turning the phone does not count
+// - ignores everything while the phone is rotating fast (turning around, aiming the camera)
+// - a step must follow the previous one within 0.3–1.4 s, and 4 regular steps in a row are needed
+//   before any of them move the dot (a shake or a turn gives at most 1–2)
+let gx = 0, gy = 0, gz = 9.8, vF = 0, lastStep = 0, rising = false, peak = 0, env = 1.5, lastD = 0, thr = 1;
+let lastRot = 0, streak = 0, pending = 0, lastCand = 0;
+const ROT_LIMIT = 70, STREAK_NEED = 4;
 function onMotion(e){
   const a = e.accelerationIncludingGravity; if(!a || a.x==null) return;
-  const m = Math.hypot(a.x,a.y,a.z);
-  accF += (m-accF)*0.35;           // light low-pass
-  accBase += (m-accBase)*0.02;     // gravity baseline
-  const d = accF - accBase, now = Date.now();
-  motionN++;
-  lastD = d;
-  env = Math.max(Math.abs(d), env*0.995);           // recent swing size, slowly forgotten
-  thr = Math.max(0.35, Math.min(1.2, env*0.45));     // adapts to how firmly the phone is held
-  if(d > thr){ rising = true; peak = Math.max(peak,d); }
-  else if(rising && d < thr*0.2){
+  const now = Date.now(); motionN++;
+  // slow average = gravity direction
+  gx += (a.x-gx)*0.04; gy += (a.y-gy)*0.04; gz += (a.z-gz)*0.04;
+  const gm = Math.hypot(gx,gy,gz) || 9.8;
+  const v = (a.x*gx + a.y*gy + a.z*gz)/gm - gm;     // vertical acceleration without gravity
+  vF += (v-vF)*0.3;
+  const r = e.rotationRate;
+  if(r && Math.hypot(r.alpha||0, r.beta||0, r.gamma||0) > ROT_LIMIT) lastRot = now;
+  lastD = vF;
+  env = Math.max(Math.abs(vF), env*0.997);
+  thr = Math.max(0.9, Math.min(2.5, env*0.5));
+  if(vF > thr){ rising = true; peak = Math.max(peak, vF); }
+  else if(rising && vF < thr*0.3){
     rising = false;
-    if(now-lastStep > 250 && peak < 15){ lastStep = now; liveSteps++; onStep(); }
-    peak = 0;
+    const p = peak; peak = 0;
+    if(now - lastRot < 400 || p > 20){ streak = 0; pending = 0; return; }   // rotating or a knock
+    const dt = now - lastCand;
+    if(dt < 300) return;                     // too fast to be a step
+    lastCand = now;
+    if(dt > 1400){ streak = 1; pending = 1; return; }
+    streak++;
+    if(streak < STREAK_NEED){ pending++; return; }
+    const n = pending + 1; pending = 0;
+    for(let i=0;i<n;i++){ liveSteps++; onStep(); }
   }
 }
 let motionN = 0, oriN = 0, liveSteps = 0, sensorT0 = 0;
@@ -737,7 +755,7 @@ setInterval(()=>{
   const px = S.pxPerM ? (S.stepLen*S.pxPerM).toFixed(1) : '-';
   $('diag').textContent =
     `Cảm biến: ${sensorsOn?'bật':'CHƯA BẬT'} · chuyển động ${mRate} lần/giây · la bàn ${oriN?'có':'KHÔNG'}\n` +
-    `Rung: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · bước đếm ${liveSteps}\n` +
+    `Rung dọc: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · ${Date.now()-lastRot<400?'ĐANG XOAY (bỏ qua)':'không xoay'} · chuỗi ${streak} · bước đếm ${liveSteps}\n` +
     `Theo dõi: ${S.tracking?'ĐANG BẬT':'tắt'} · nguồn ${useGps()?'GPS':'bước'} · vị trí ${S.pos?'có':'KHÔNG'} · căn hướng ${S.headOffset!=null?'có':'KHÔNG'}\n` +
     `Tỷ lệ: ${S.pxPerM?S.pxPerM.toFixed(3)+' điểm ảnh/m, mặt bằng rộng '+(S.planW/S.pxPerM).toFixed(1)+' m':'CHƯA ĐẶT'} · 1 bước = ${S.stepLen} m = ${px} điểm ảnh\n` +
     `Bấm vào thanh trạng thái để ẩn.`;
