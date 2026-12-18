@@ -122,7 +122,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <input type="file" id="fileIn" accept="image/*,application/pdf,.pdf" hidden>
   <p class="small" id="loadMsg"></p>
   <p class="small" id="offMsg"></p>
-  <p class="small">Phiên bản 6 (18/12/2026)</p>
+  <p class="small">Phiên bản 7 (18/12/2026)</p>
 </section>
 
 <!-- MAP -->
@@ -201,15 +201,15 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <label for="sSize">Kích thước mặt bằng nhỏ (% chiều ngang ảnh)</label>
   <input id="sSize" type="number" min="15" max="50" step="1" value="30" inputmode="numeric">
   <label for="sGps">Dùng GPS (ngoài trời)</label>
-  <select id="sGps"><option value="auto">Tự động khi đã có 2 điểm neo GPS</option><option value="off">Tắt, chỉ đếm bước</option></select>
-  <p class="small">Mỗi lần anh "Đặt vị trí" khi có GPS, app lưu một điểm neo. Có 2 điểm neo cách nhau từ 15 m trở lên thì app tự đổi GPS sang vị trí trên mặt bằng. Hiện có <b id="anchorN">0</b> điểm neo.</p>
+  <select id="sGps"><option value="off">Tắt, chỉ đếm bước (nên dùng trong nhà xưởng)</option><option value="on">Bật (chỉ dùng ngoài trời thoáng)</option></select>
+  <p class="small">Khi bật GPS, mỗi lần anh "Đặt vị trí" app lưu một điểm neo. Có 2 điểm neo cách nhau từ 15 m trở lên thì app tự đổi GPS sang vị trí trên mặt bằng. Hiện có <b id="anchorN">0</b> điểm neo.</p>
   <label for="sProject">Tên công trình (in trên ảnh và báo cáo)</label>
   <input id="sProject" type="text" placeholder="Ví dụ: Nhà máy A - khảo sát 18/12">
   <label for="sAskNote">Ghi chú sau mỗi lần chụp</label>
   <select id="sAskNote"><option value="1">Hỏi ghi chú ngay sau khi chụp</option><option value="0">Không hỏi, thêm sau trong mục Ảnh</option></select>
   <div class="row"><button id="sClearAnch">Xóa điểm neo GPS</button><button id="sNewPlan">Đổi mặt bằng</button></div>
   <div class="row"><button id="sDiag">Xem dữ liệu cảm biến</button></div>
-  <p class="small">Phiên bản 6 (18/12/2026)</p>
+  <p class="small">Phiên bản 7 (18/12/2026)</p>
   <div class="row"><button id="sClose" class="pri">Xong</button></div>
 </div></div>
 
@@ -301,7 +301,7 @@ const S = {
   pos:null,            // {x,y} plan pixels
   headOffset:null,     // planAngle = deviceHeading + headOffset (plan angle: 0 = up on plan, clockwise)
   pxPerM:null,
-  stepLen:0.7, fov:65, inset:'full', insetPct:30, gpsMode:'auto', project:'',
+  stepLen:0.7, fov:65, inset:'full', insetPct:30, gpsMode:'off', project:'',
   anchors:[],          // {lat,lon,x,y}
   trail:[],
   tracking:false, steps:0,
@@ -314,7 +314,7 @@ let gps = null;         // {lat,lon,acc,t}
 let gpsT = null;        // similarity transform from local meters → plan
 let photoCount = 0;
 let curPid = null, projects = [];
-const DEF = {pos:null,headOffset:null,pxPerM:null,stepLen:0.7,fov:65,inset:'full',insetPct:30,gpsMode:'auto',project:'',anchors:[],planName:'',marks:[],askNote:true,lastFix:null,trail:[],steps:0};
+const DEF = {pos:null,headOffset:null,pxPerM:null,stepLen:0.7,fov:65,inset:'full',insetPct:30,gpsMode:'off',project:'',anchors:[],planName:'',marks:[],askNote:true,lastFix:null,trail:[],steps:0};
 const KEYS = Object.keys(DEF);
 function saveState(){
   if(!curPid) return;
@@ -376,7 +376,7 @@ function blobToImg(blob){
 async function openProject(pid){
   curPid = pid; kvSet('cur',pid);
   Object.assign(S, JSON.parse(JSON.stringify(DEF)), (await kvGet('state:'+pid))||{});
-  S.tracking = false; gpsT = null; fitGps(); syncSettingsUI();
+  S.tracking = false; gpsT = null; if(S.gpsMode!=='on') S.gpsMode='off'; fitGps(); syncSettingsUI();
   const plan = await kvGet('plan:'+pid);
   if(!plan){ toast('Công trình này chưa có mặt bằng'); return; }
   await setPlan(plan, S.planName, false);
@@ -696,20 +696,22 @@ $('nTrack').onclick = (auto)=>{
 };
 
 /* ============ GPS ============ */
-let gpsWatch = null;
+let gpsWatch = null, gpsJump = 0;
 function startGps(){
-  if(gpsWatch!=null || !navigator.geolocation || S.gpsMode==='off') return;
+  if(gpsWatch!=null || !navigator.geolocation || S.gpsMode!=='on') return;
   gpsWatch = navigator.geolocation.watchPosition(p=>{
     gps = {lat:p.coords.latitude, lon:p.coords.longitude, acc:p.coords.accuracy, t:Date.now()};
     if(useGps()){
       const q = gpsToPlan(gps);
+      if(q && S.pos && Math.hypot(q.x-S.pos.x,q.y-S.pos.y)/(S.pxPerM||1) > 25){ gpsJump = (gpsJump||0)+1; if(gpsJump<3) return; }
+      gpsJump = 0;
       if(q){ S.pos=q; const l=S.trail[S.trail.length-1]; if(!l || Math.hypot(l.x-q.x,l.y-q.y)>2) S.trail.push({...q}); draw(); savePosSoon(); }
     }
     updateStatus();
   }, ()=>{ updateStatus(); }, {enableHighAccuracy:true, maximumAge:1000, timeout:20000});
 }
 function addAnchor(p){
-  if(!gps || Date.now()-gps.t>15000 || gps.acc>20 || S.gpsMode==='off') return;
+  if(!gps || Date.now()-gps.t>15000 || gps.acc>20 || S.gpsMode!=='on') return;
   S.anchors = S.anchors.filter(a=>Math.hypot(a.x-p.x,a.y-p.y)>5);
   S.anchors.push({lat:gps.lat, lon:gps.lon, x:p.x, y:p.y}); if(S.anchors.length>8) S.anchors.shift();
   fitGps(); syncSettingsUI();
@@ -726,14 +728,22 @@ function fitGps(){
   let sxx=0, a=0, b=0;
   P.forEach(p=>{ const u=p.u-mu, v=p.v-mv, x=p.x-mx, y=p.y-my; sxx+=u*u+v*v; a+=u*x+v*y; b+=u*y-v*x; });
   a/=sxx; b/=sxx;
-  gpsT = {lat0, lon0, a, b, tx: mx - a*mu + b*mv, ty: my - b*mu - a*mv};
-  if(!S.pxPerM) S.pxPerM = Math.hypot(a,b);
+  const T = {lat0, lon0, a, b, tx: mx - a*mu + b*mv, ty: my - b*mu - a*mv};
+  // reject a fit that GPS noise made up: anchors must be far apart on the plan too, agree with the drawing's scale, and fit well
+  const k = Math.hypot(a,b);
+  let planSpread=0; P.forEach(p=>P.forEach(q=>planSpread=Math.max(planSpread,Math.hypot(p.x-q.x,p.y-q.y))));
+  if(planSpread < 15*(S.pxPerM||k)) return;
+  if(S.pxPerM && Math.abs(k/S.pxPerM-1) > 0.3) return;
+  const rms = Math.sqrt(P.reduce((t,p)=>t+(a*p.u-b*p.v+T.tx-p.x)**2+(b*p.u+a*p.v+T.ty-p.y)**2,0)/n)/k;
+  if(rms > 6) return;
+  gpsT = T;
+  if(!S.pxPerM) S.pxPerM = k;
 }
 function gpsToPlan(g){
   if(!gpsT) return null; const m=ll2m(g.lat,g.lon,gpsT.lat0,gpsT.lon0), u=m.e, v=-m.n;
   return {x: gpsT.a*u - gpsT.b*v + gpsT.tx, y: gpsT.b*u + gpsT.a*v + gpsT.ty};
 }
-function useGps(){ return S.gpsMode!=='off' && gpsT && gps && Date.now()-gps.t<10000 && gps.acc<=15; }
+function useGps(){ return S.gpsMode==='on' && gpsT && gps && Date.now()-gps.t<10000 && gps.acc<=15; }
 $('sClearAnch').onclick = ()=>{ S.anchors=[]; gpsT=null; saveState(); syncSettingsUI(); draw(); toast('Đã xóa điểm neo GPS'); };
 
 /* ============ status ============ */
@@ -757,6 +767,7 @@ setInterval(()=>{
     `Cảm biến: ${sensorsOn?'bật':'CHƯA BẬT'} · chuyển động ${mRate} lần/giây · la bàn ${oriN?'có':'KHÔNG'}\n` +
     `Rung dọc: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · ${Date.now()-lastRot<400?'ĐANG XOAY (bỏ qua)':'không xoay'} · chuỗi ${streak} · bước đếm ${liveSteps}\n` +
     `Theo dõi: ${S.tracking?'ĐANG BẬT':'tắt'} · nguồn ${useGps()?'GPS':'bước'} · vị trí ${S.pos?'có':'KHÔNG'} · căn hướng ${S.headOffset!=null?'có':'KHÔNG'}\n` +
+    `GPS: ${S.gpsMode==='on'?'bật':'tắt'} · điểm neo ${S.anchors.length} · ${gpsT?'đã khớp mặt bằng':'chưa khớp'}\n` +
     `Tỷ lệ: ${S.pxPerM?S.pxPerM.toFixed(3)+' điểm ảnh/m, mặt bằng rộng '+(S.planW/S.pxPerM).toFixed(1)+' m':'CHƯA ĐẶT'} · 1 bước = ${S.stepLen} m = ${px} điểm ảnh\n` +
     `Bấm vào thanh trạng thái để ẩn.`;
 }, 250);
