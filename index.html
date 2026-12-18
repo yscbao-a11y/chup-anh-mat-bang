@@ -24,6 +24,9 @@ header{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-
 header h1{font-size:17px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #status{font-size:13px;color:var(--mute);padding:6px 12px;background:#0f1922;display:flex;gap:12px;flex-wrap:wrap}
 #status b{color:var(--ink);font-weight:600}
+#why{display:none;background:#ffd60a;color:#111;font-size:14px;padding:8px 12px;line-height:1.35}
+#why.show{display:block}
+#why button{margin-top:6px;background:#111;color:#fff;border:0;min-height:36px;padding:6px 12px;font-size:14px}
 #mapWrap{position:relative;flex:1;overflow:hidden;touch-action:none;background:#e9edf0}
 #map{position:absolute;inset:0;width:100%;height:100%}
 #hint{position:absolute;left:10px;right:10px;top:10px;background:rgba(20,32,43,.92);color:#fff;border-radius:12px;padding:10px 12px;font-size:15px;display:none}
@@ -131,6 +134,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
     <span>Nguồn <b id="stSrc">--</b></span>
     <span id="stGpsWrap">GPS <b id="stGps">--</b></span>
   </div>
+  <div id="why"></div>
   <div id="mapWrap">
     <canvas id="map"></canvas>
     <button id="fixBtn">Sửa vị trí</button>
@@ -351,6 +355,8 @@ async function setPlan(blob, name, fresh){
   $('planName').textContent = S.project || S.planName || 'Mặt bằng';
   photoCount = (await phAll()).length; setCount();
   show('main'); fitView(); draw(); updateStatus();
+  if(!needIOSPerm()) attachSensors(); else if(!sensorsOn) openSheet('permSheet');
+  if(!fresh) autoTrack();
   if(fresh) startMode('pos');
 }
 function blobToImg(blob){
@@ -520,6 +526,7 @@ function onTap(p){
     S.headOffset = norm(pa - devHead);
     cancelMode(); saveState(); draw(); updateStatus();
     toast('Đã căn hướng. Xoay điện thoại thử, hình quạt đỏ sẽ xoay theo.',3200);
+    if(S.pxPerM) setTimeout(autoTrack, 3300);
     if(!S.pxPerM) setTimeout(()=>setHint('Để app tự di chuyển chấm đỏ khi anh đi, cần đặt tỷ lệ mặt bằng một lần.', [['Đặt tỷ lệ ngay',()=>startMode('scale1'),'pri'],['Để sau',cancelMode]]),600);
   } else if(mode==='scale1'){ scalePts=[p]; draw(); startMode('scale2'); }
   else if(mode==='scale2'){ scalePts.push(p); draw(); setHint(''); openSheet('scaleSheet'); setTimeout(()=>$('scaleM').focus(),200); }
@@ -556,6 +563,7 @@ $('scaleOk').onclick = ()=>{
   const px = Math.hypot(scalePts[1].x-scalePts[0].x, scalePts[1].y-scalePts[0].y);
   S.pxPerM = px/m; closeSheet('scaleSheet'); cancelMode(); saveState(); syncSettingsUI(); fitGps();
   toast('Đã lưu tỷ lệ: 1 m = ' + S.pxPerM.toFixed(2) + ' điểm ảnh');
+  setTimeout(autoTrack, 2300);
 };
 
 /* ============ sensors: heading ============ */
@@ -576,7 +584,7 @@ $('permOk').onclick = async ()=>{
   attachSensors();
 };
 function attachSensors(){
-  if(sensorsOn) return; sensorsOn = true;
+  if(sensorsOn) return; sensorsOn = true; sensorT0 = Date.now();
   if('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', e=>{ lastAbs=Date.now(); onOri(e,true); });
   addEventListener('deviceorientation', e=>{ if(Date.now()-lastAbs<1000) return; onOri(e, e.absolute===true); });
   addEventListener('devicemotion', onMotion);
@@ -593,6 +601,7 @@ function camHeading(al, be, ga){
 }
 function onOri(e, absolute){
   if(e.alpha==null) return;
+  oriN++;
   let h = camHeading(e.alpha, e.beta||0, e.gamma||0);
   if(!absolute && e.webkitCompassHeading!=null){
     // iOS: alpha is relative; keep an offset to true compass, refreshed when phone is near flat
@@ -615,13 +624,15 @@ function onMotion(e){
   accF += (m-accF)*0.35;           // light low-pass
   accBase += (m-accBase)*0.02;     // gravity baseline
   const d = accF - accBase, now = Date.now();
-  if(d > 1.1){ rising = true; peak = Math.max(peak,d); }
-  else if(rising && d < 0.2){
+  motionN++;
+  if(d > 0.6){ rising = true; peak = Math.max(peak,d); }
+  else if(rising && d < 0.1){
     rising = false;
-    if(now-lastStep > 280 && peak < 12){ lastStep = now; onStep(); }
+    if(now-lastStep > 250 && peak < 15){ lastStep = now; liveSteps++; onStep(); }
     peak = 0;
   }
 }
+let motionN = 0, oriN = 0, liveSteps = 0, sensorT0 = 0;
 function onStep(){
   if(!S.tracking || !S.pos) return;
   S.steps++;
@@ -635,14 +646,16 @@ function onStep(){
 }
 function stopTracking(){ S.tracking=false; $('nTrack').classList.remove('on'); $('nTrackT').textContent='Bắt đầu đi'; $('fixBtn').classList.remove('show'); }
 let saveT; function savePosSoon(){ clearTimeout(saveT); saveT=setTimeout(saveState,1500); }
-$('nTrack').onclick = ()=>{
+function readyToTrack(){ return S.pos && S.headOffset!=null && (S.pxPerM || useGps()); }
+function autoTrack(){ if(!S.tracking && readyToTrack()){ $('nTrack').onclick(true); } }
+$('nTrack').onclick = (auto)=>{
   if(!S.pos){ toast('Đặt vị trí trước đã'); return startMode('pos'); }
   if(S.headOffset==null){ toast('Căn hướng trước đã'); return startMode('dir'); }
   if(!S.pxPerM && !useGps()){ setHint('Chưa có tỷ lệ mặt bằng nên app chưa biết mỗi bước đi bao xa.', [['Đặt tỷ lệ',()=>startMode('scale1'),'pri'],['Hủy',cancelMode]]); return; }
-  ensureSensors(); S.tracking = !S.tracking;
+  ensureSensors(); S.tracking = auto===true ? true : !S.tracking;
   $('nTrack').classList.toggle('on', S.tracking); $('nTrackT').textContent = S.tracking ? 'Đang theo dõi' : 'Bắt đầu đi';
   $('fixBtn').classList.toggle('show', S.tracking);
-  if(S.tracking){ if(!S.lastFix && S.pos) S.lastFix = {x:S.pos.x, y:S.pos.y, steps:S.steps}; if(S.pos && !S.trail.some(t=>t.fix)) S.trail.push({...S.pos, fix:true}); startGps(); toast('Cầm điện thoại hướng về phía trước khi đi. Nếu chấm đỏ lệch, bấm "Đặt vị trí" để sửa.',3500); }
+  if(S.tracking){ if(!S.lastFix && S.pos) S.lastFix = {x:S.pos.x, y:S.pos.y, steps:S.steps}; if(S.pos && !S.trail.some(t=>t.fix)) S.trail.push({...S.pos, fix:true}); startGps(); toast('Đã bật theo dõi. Cầm điện thoại hướng về phía trước khi đi. Nếu chấm đỏ lệch, bấm "Sửa vị trí".',3500); }
   updateStatus();
 };
 
@@ -691,14 +704,33 @@ $('sClearAnch').onclick = ()=>{ S.anchors=[]; gpsT=null; saveState(); syncSettin
 function updateStatus(){
   const ph = planHeading();
   $('stHead').textContent = devHead==null ? 'chưa có' : Math.round(devHead)+'° '+dirName(devHead) + (S.headOffset==null?' (chưa căn)':'');
-  $('stSteps').textContent = S.steps;
+  $('stSteps').textContent = liveSteps;
+  showWhy();
   $('stSrc').textContent = !S.tracking ? 'tạm dừng' : useGps() ? 'GPS' : 'đếm bước';
   $('stGps').textContent = gps ? ('±'+Math.round(gps.acc)+' m') : (gpsWatch!=null?'đang tìm':'tắt');
 }
 setInterval(()=>{ if($('main').classList.contains('show')){ draw(); updateStatus(); } }, 150);
+let whyKey = '';
+function showWhy(){
+  let t = '', btn = null;
+  const waited = sensorsOn && Date.now()-sensorT0 > 3000;
+  if(!window.isSecureContext) t = 'Trang đang không mở qua https nên điện thoại chặn la bàn, cảm biến và camera.';
+  else if(!sensorsOn) { t = 'Chưa bật cảm biến.'; btn = ['Bật cảm biến', ()=>ensureSensors(true)]; }
+  else if(waited && !motionN) t = 'Trình duyệt này không nhận được cảm biến chuyển động, nên không đếm được bước. Hãy mở link bằng Chrome (hoặc Safari trên iPhone), không mở trong Zalo, Messenger hay trong app Claude.';
+  else if(waited && !oriN) t = 'Trình duyệt này không nhận được la bàn. Hãy mở link bằng Chrome (hoặc Safari trên iPhone).';
+  else if(!S.pos) { t = 'Chưa đặt vị trí đứng.'; btn = ['Đặt vị trí', ()=>startMode('pos')]; }
+  else if(S.headOffset==null) { t = 'Chưa căn hướng nên chấm chưa biết đi về phía nào.'; btn = ['Căn hướng', ()=>startMode('dir')]; }
+  else if(!S.pxPerM && !useGps()) { t = 'Chưa đặt tỷ lệ mặt bằng nên chấm chưa biết mỗi bước đi bao xa.'; btn = ['Đặt tỷ lệ', ()=>startMode('scale1')]; }
+  else if(!S.tracking) { t = 'Đang tạm dừng theo dõi, chấm sẽ đứng yên.'; btn = ['Bắt đầu đi', ()=>$('nTrack').onclick()]; }
+  const key = t + (btn?btn[0]:'');
+  if(key === whyKey) return; whyKey = key;
+  const w = $('why'); w.classList.toggle('show', !!t); w.textContent = t;
+  if(btn){ const b = document.createElement('button'); b.textContent = btn[0]; b.onclick = btn[1]; w.append(' ', b); }
+  requestAnimationFrame(()=>{ if($('main').classList.contains('show')) resizeMap(); });
+}
 
 /* ============ settings ============ */
-function openSheet(id){ $(id).classList.add('show'); }
+function openSheet(id){ $(id).classList.add('show'); $(id).dataset.t = Date.now(); }
 function closeSheet(id){ $(id).classList.remove('show'); }
 function syncSettingsUI(){
   $('sStep').value = S.stepLen; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||''; $('sAskNote').value = S.askNote===false?'0':'1';
@@ -715,7 +747,8 @@ $('sClose').onclick = ()=>{
   $('planName').textContent = S.project || S.planName || 'Mặt bằng';
   saveState(); closeSheet('setSheet'); draw();
 };
-document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{ if(e.target===s && s.id!=='permSheet') s.classList.remove('show'); }));
+// ignore the click that follows the tap which opened the sheet (it would close it at once)
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{ if(e.target===s && !['permSheet','scaleSheet','noteSheet','newSheet'].includes(s.id) && Date.now()-(+s.dataset.t||0)>600) s.classList.remove('show'); }));
 
 /* ============ inset drawing (shared by live preview and final photo) ============ */
 function drawInset(g, W, opts={}){
