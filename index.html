@@ -119,6 +119,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   </ol>
   <input type="file" id="fileIn" accept="image/*,application/pdf,.pdf" hidden>
   <p class="small" id="loadMsg"></p>
+  <p class="small" id="offMsg"></p>
 </section>
 
 <!-- MAP -->
@@ -1177,6 +1178,20 @@ $('galPdf').onclick = async ()=>{
 };
 
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveState(); });
+
+/* ============ offline ============ */
+async function checkOffline(){
+  try{
+    const libs = ['pdf.js/3.11.174/pdf.min.js','pdf.js/3.11.174/pdf.worker.min.js','jspdf/2.5.1/jspdf.umd.min.js'];
+    const ok = await Promise.all(libs.map(l=>caches.match('https://cdnjs.cloudflare.com/ajax/libs/'+l)));
+    const page = await caches.match('./index.html');
+    $('offMsg').textContent = page && ok.every(Boolean) ? 'Đã sẵn sàng dùng không cần mạng.' : (navigator.onLine ? 'Đang lưu app vào máy để dùng không cần mạng...' : 'Chưa lưu đủ để dùng không cần mạng. Mở app một lần khi có mạng.');
+    if(!(page && ok.every(Boolean)) && navigator.onLine) setTimeout(checkOffline, 3000);
+  }catch(e){}
+}
+if('serviceWorker' in navigator && location.protocol==='https:' || location.hostname==='localhost'){
+  navigator.serviceWorker?.register('sw.js').then(()=>navigator.serviceWorker.ready).then(checkOffline).catch(()=>{});
+}
 }
 </script>
 </body>
