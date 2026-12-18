@@ -83,7 +83,21 @@ nav svg{width:22px;height:22px}
 #viewer img{max-width:100%;max-height:60vh;display:block;margin:0 auto;border-radius:8px}
 #toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:rgba(0,0,0,.85);color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;z-index:50;display:none;max-width:90vw;text-align:center}
 .small{font-size:13px;color:var(--mute)}
-.compassFix{display:none;margin-top:8px;color:#ffd60a;font-size:13px}
+#projList{width:100%;max-width:440px;display:flex;flex-direction:column;gap:8px;text-align:left}
+.proj{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.proj .pn{flex:1;cursor:pointer}
+.proj .pn b{display:block;font-size:16px}
+.proj .pn span{font-size:13px;color:var(--mute)}
+.proj button{min-width:64px;font-size:14px}
+#welcome{overflow:auto;justify-content:flex-start;padding-top:calc(env(safe-area-inset-top) + 36px)}
+textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padding:10px;font:16px/1.4 inherit;color:inherit;width:100%;min-height:84px;resize:vertical}
+#noteImg{width:100%;max-height:34vh;object-fit:contain;border-radius:8px;background:#000;display:block}
+.micrec{background:#ff3b30!important;border-color:#ff3b30!important;color:#fff}
+#viewer textarea{min-height:60px;margin-top:8px}
+#fixBtn{position:absolute;right:10px;bottom:10px;display:none;background:#ff3b30;border-color:#ff3b30;color:#fff;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#fixBtn.show{display:block}
+#busy{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:60;color:#fff;font-size:17px;text-align:center;padding:20px}
+#busy.show{display:flex}
 </style>
 </head>
 <body>
@@ -92,14 +106,14 @@ nav svg{width:22px;height:22px}
 <section id="welcome" class="screen show">
   <h1>Chụp ảnh theo mặt bằng</h1>
   <p>Mỗi tấm ảnh hiện trạng sẽ có một mặt bằng nhỏ ở góc trên, đánh dấu chỗ anh đứng và hướng chụp.</p>
-  <ol>
+  <div id="projList"></div>
+  <button class="pri" id="btnNew">Công trình mới</button>
+  <ol id="howTo">
     <li>Tải mặt bằng tổng thể (ảnh JPG/PNG hoặc PDF).</li>
     <li>Chạm vào chỗ anh đang đứng trên mặt bằng.</li>
     <li>Căn hướng: chĩa điện thoại về một điểm dễ nhận ra rồi chạm điểm đó trên mặt bằng.</li>
     <li>Đi và chụp. App tự đếm bước theo la bàn (hoặc dùng GPS ngoài trời).</li>
   </ol>
-  <button class="pri" id="btnLoad">Tải mặt bằng</button>
-  <button id="btnResume" style="display:none">Tiếp tục mặt bằng đã lưu</button>
   <input type="file" id="fileIn" accept="image/*,application/pdf,.pdf" hidden>
   <p class="small" id="loadMsg"></p>
 </section>
@@ -107,6 +121,7 @@ nav svg{width:22px;height:22px}
 <!-- MAP -->
 <section id="main" class="screen">
   <header>
+    <button id="btnProj">Công trình</button>
     <h1 id="planName">Mặt bằng</h1>
     <button id="btnMenu" aria-label="Cài đặt">Cài đặt</button>
   </header>
@@ -118,6 +133,7 @@ nav svg{width:22px;height:22px}
   </div>
   <div id="mapWrap">
     <canvas id="map"></canvas>
+    <button id="fixBtn">Sửa vị trí</button>
     <div id="hint"><div id="hintText"></div><div class="row" id="hintRow"></div></div>
   </div>
   <nav>
@@ -155,8 +171,9 @@ nav svg{width:22px;height:22px}
   <header><button id="galBack">Quay lại</button><h1>Ảnh đã chụp</h1></header>
   <div id="galList"></div>
   <div id="galBar">
-    <button id="galSheet" class="pri">Sơ đồ vị trí các ảnh</button>
-    <button id="galSaveAll">Lưu tất cả</button>
+    <button id="galPdf" class="pri">Xuất báo cáo PDF</button>
+    <button id="galSheet">Sơ đồ vị trí</button>
+    <button id="galSaveAll">Lưu tất cả ảnh</button>
   </div>
 </section>
 
@@ -177,8 +194,10 @@ nav svg{width:22px;height:22px}
   <label for="sGps">Dùng GPS (ngoài trời)</label>
   <select id="sGps"><option value="auto">Tự động khi đã có 2 điểm neo GPS</option><option value="off">Tắt, chỉ đếm bước</option></select>
   <p class="small">Mỗi lần anh "Đặt vị trí" khi có GPS, app lưu một điểm neo. Có 2 điểm neo cách nhau từ 15 m trở lên thì app tự đổi GPS sang vị trí trên mặt bằng. Hiện có <b id="anchorN">0</b> điểm neo.</p>
-  <label for="sProject">Tên công trình (in trên ảnh)</label>
+  <label for="sProject">Tên công trình (in trên ảnh và báo cáo)</label>
   <input id="sProject" type="text" placeholder="Ví dụ: Nhà máy A - khảo sát 18/12">
+  <label for="sAskNote">Ghi chú sau mỗi lần chụp</label>
+  <select id="sAskNote"><option value="1">Hỏi ghi chú ngay sau khi chụp</option><option value="0">Không hỏi, thêm sau trong mục Ảnh</option></select>
   <div class="row"><button id="sClearAnch">Xóa điểm neo GPS</button><button id="sNewPlan">Đổi mặt bằng</button></div>
   <div class="row"><button id="sClose" class="pri">Xong</button></div>
 </div></div>
@@ -190,9 +209,27 @@ nav svg{width:22px;height:22px}
   <div class="row"><button id="scaleCancel">Hủy</button><button id="scaleOk" class="pri">Lưu tỷ lệ</button></div>
 </div></div>
 
+<div class="sheet" id="newSheet"><div>
+  <h2>Công trình mới</h2>
+  <label for="newName">Tên công trình</label>
+  <input id="newName" type="text" placeholder="Ví dụ: Nhà máy A - khảo sát 18/12">
+  <p>Sau đó chọn file mặt bằng tổng thể (ảnh JPG/PNG hoặc PDF, app lấy trang 1).</p>
+  <div class="row"><button id="newCancel">Hủy</button><button id="newPick" class="pri">Chọn mặt bằng</button></div>
+</div></div>
+
+<div class="sheet" id="noteSheet"><div>
+  <img id="noteImg" alt="">
+  <label for="noteTxt" id="noteLab">Ghi chú cho ảnh</label>
+  <textarea id="noteTxt" placeholder="Ví dụ: nứt nền gần cột C5, thấm trần"></textarea>
+  <div class="row"><button id="noteMic">Nói ghi chú</button><button id="noteSkip">Bỏ qua</button><button id="noteOk" class="pri">Lưu ảnh</button></div>
+  <p class="small" id="noteHelp"></p>
+</div></div>
+
 <div class="sheet" id="viewer"><div>
   <img id="vImg" alt="">
   <p id="vMeta"></p>
+  <textarea id="vNote" placeholder="Ghi chú cho ảnh này"></textarea>
+  <div class="row" id="vNoteRow"><button id="vMic">Nói ghi chú</button><button id="vNoteSave">Lưu ghi chú</button></div>
   <div class="row"><button id="vSave" class="pri">Lưu về máy</button><button id="vDel">Xóa</button><button id="vClose">Đóng</button></div>
 </div></div>
 
@@ -203,8 +240,10 @@ nav svg{width:22px;height:22px}
 </div></div>
 
 <div id="toast"></div>
+<div id="busy"><div id="busyTxt">Đang xử lý...</div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 {
 /* ============ helpers ============ */
@@ -231,12 +270,14 @@ function db(){
 }
 async function tx(store, mode, fn){
   const d = await db();
-  return new Promise((res,rej)=>{ const t=d.transaction(store,mode); const s=t.objectStore(store); const out=fn(s); t.oncomplete=()=>res(out&&out.result!==undefined?out.result:out); t.onerror=()=>rej(t.error); });
+  return new Promise((res,rej)=>{ const t=d.transaction(store,mode); const s=t.objectStore(store); const out=fn(s); t.oncomplete=()=>res(out instanceof IDBRequest?out.result:out); t.onerror=()=>rej(t.error); });
 }
 const kvGet = k => tx('kv','readonly',s=>s.get(k));
 const kvSet = (k,v) => tx('kv','readwrite',s=>s.put(v,k));
 const phAdd = p => tx('photos','readwrite',s=>s.add(p));
-const phAll = () => tx('photos','readonly',s=>s.getAll());
+const phAllRaw = () => tx('photos','readonly',s=>s.getAll());
+const phAll = async () => (await phAllRaw()).filter(p=>p.pid===curPid);
+const phPut = p => tx('photos','readwrite',s=>s.put(p));
 const phDel = id => tx('photos','readwrite',s=>s.delete(id));
 
 /* ============ state ============ */
@@ -257,15 +298,23 @@ let devHead = null;     // smoothed device heading (degrees, compass frame)
 let gps = null;         // {lat,lon,acc,t}
 let gpsT = null;        // similarity transform from local meters → plan
 let photoCount = 0;
-
+let curPid = null, projects = [];
+const DEF = {pos:null,headOffset:null,pxPerM:null,stepLen:0.7,fov:65,inset:'full',insetPct:30,gpsMode:'auto',project:'',anchors:[],planName:'',marks:[],askNote:true,lastFix:null,trail:[],steps:0};
+const KEYS = Object.keys(DEF);
 function saveState(){
-  const {pos,headOffset,pxPerM,stepLen,fov,inset,insetPct,gpsMode,project,anchors,planName} = S;
-  kvSet('state',{pos,headOffset,pxPerM,stepLen,fov,inset,insetPct,gpsMode,project,anchors,planName}).catch(()=>{});
+  if(!curPid) return;
+  const o = {}; KEYS.forEach(k=>o[k]=S[k]); if(o.trail.length>500) o.trail=o.trail.slice(-500);
+  kvSet('state:'+curPid, o).catch(()=>{});
 }
+const saveProjects = () => kvSet('projects', projects).catch(()=>{});
 
 /* ============ load plan ============ */
-$('btnLoad').onclick = () => $('fileIn').click();
-$('sNewPlan').onclick = () => { closeSheet('setSheet'); $('fileIn').click(); };
+let newProjName = null;
+$('btnNew').onclick = () => { $('newName').value=''; openSheet('newSheet'); setTimeout(()=>$('newName').focus(),200); };
+$('newCancel').onclick = () => closeSheet('newSheet');
+$('newPick').onclick = () => { newProjName = $('newName').value.trim() || ('Công trình ' + stamp(new Date())); closeSheet('newSheet'); $('fileIn').click(); };
+$('sNewPlan').onclick = () => { newProjName = null; closeSheet('setSheet'); $('fileIn').click(); };
+$('btnProj').onclick = () => { stopTracking(); saveState(); renderProjects(); show('welcome'); };
 $('fileIn').onchange = async e => {
   const f = e.target.files[0]; e.target.value=''; if(!f) return;
   $('loadMsg').textContent = 'Đang mở ' + f.name + ' ...';
@@ -284,6 +333,10 @@ $('fileIn').onchange = async e => {
       await page.render({canvasContext:g, viewport:vp}).promise;
       blob = await new Promise(r=>c.toBlob(r,'image/png'));
     } else blob = f;
+    if(newProjName!=null){
+      curPid = 'p'+Date.now(); projects.push({id:curPid, name:newProjName, created:Date.now()}); saveProjects(); kvSet('cur',curPid);
+      Object.assign(S, JSON.parse(JSON.stringify(DEF))); S.project = newProjName; newProjName = null;
+    }
     await setPlan(blob, f.name.replace(/\.[^.]+$/,''), true);
     $('loadMsg').textContent='';
   }catch(err){ $('loadMsg').textContent = 'Không mở được file: ' + err.message; }
@@ -292,24 +345,64 @@ async function setPlan(blob, name, fresh){
   const img = await blobToImg(blob);
   S.planImg = img; S.planW = img.naturalWidth; S.planH = img.naturalHeight;
   if(fresh){
-    S.planName = name; S.pos=null; S.headOffset=null; S.pxPerM=null; S.anchors=[]; S.trail=[]; S.steps=0; gpsT=null;
-    await kvSet('plan', blob); saveState();
+    S.planName = name; S.pos=null; S.headOffset=null; S.pxPerM=null; S.anchors=[]; S.marks=[]; S.trail=[]; S.steps=0; S.lastFix=null; gpsT=null;
+    await kvSet('plan:'+curPid, blob); saveState();
   }
-  $('planName').textContent = S.planName || 'Mặt bằng';
+  $('planName').textContent = S.project || S.planName || 'Mặt bằng';
+  photoCount = (await phAll()).length; setCount();
   show('main'); fitView(); draw(); updateStatus();
   if(fresh) startMode('pos');
 }
 function blobToImg(blob){
   return new Promise((res,rej)=>{ const u=URL.createObjectURL(blob); const i=new Image(); i.onload=()=>res(i); i.onerror=()=>rej(new Error('File ảnh không hợp lệ')); i.src=u; });
 }
+async function openProject(pid){
+  curPid = pid; kvSet('cur',pid);
+  Object.assign(S, JSON.parse(JSON.stringify(DEF)), (await kvGet('state:'+pid))||{});
+  S.tracking = false; gpsT = null; fitGps(); syncSettingsUI();
+  const plan = await kvGet('plan:'+pid);
+  if(!plan){ toast('Công trình này chưa có mặt bằng'); return; }
+  await setPlan(plan, S.planName, false);
+}
+async function renderProjects(){
+  const L = $('projList'); L.innerHTML='';
+  const all = await phAllRaw().catch(()=>[]);
+  $('howTo').style.display = projects.length ? 'none' : '';
+  projects.slice().sort((a,b)=>b.created-a.created).forEach(pr=>{
+    const n = all.filter(p=>p.pid===pr.id).length;
+    const row = document.createElement('div'); row.className='proj';
+    const pn = document.createElement('div'); pn.className='pn';
+    const b = document.createElement('b'); b.textContent = pr.name;
+    const sp = document.createElement('span'); sp.textContent = `${n} ảnh · tạo ${stamp(new Date(pr.created))}`;
+    pn.append(b,sp); pn.onclick = ()=>openProject(pr.id);
+    const del = document.createElement('button'); del.textContent='Xóa';
+    del.onclick = async ()=>{
+      if(del.dataset.c!=='1'){ del.dataset.c='1'; del.textContent='Chắc chắn?'; setTimeout(()=>{del.dataset.c='';del.textContent='Xóa';},2500); return; }
+      projects = projects.filter(x=>x.id!==pr.id); saveProjects();
+      await tx('kv','readwrite',s=>{ s.delete('plan:'+pr.id); s.delete('state:'+pr.id); });
+      const ids = all.filter(p=>p.pid===pr.id).map(p=>p.id); await tx('photos','readwrite',s=>ids.forEach(i=>s.delete(i)));
+      renderProjects();
+    };
+    row.append(pn,del); L.appendChild(row);
+  });
+}
 (async()=>{
   try{
-    const st = await kvGet('state'); if(st) Object.assign(S, st);
-    const plan = await kvGet('plan');
-    if(plan){ $('btnResume').style.display=''; $('btnResume').onclick=()=>setPlan(plan,S.planName,false); }
-    photoCount = (await phAll()).length; setCount();
-    fitGps();
-  }catch(e){}
+    projects = (await kvGet('projects')) || [];
+    // move data from the first version (one plan only) into a project
+    const oldPlan = await kvGet('plan');
+    if(oldPlan && !projects.length){
+      const st = (await kvGet('state')) || {};
+      const id = 'p'+Date.now(); projects.push({id, name: st.project || st.planName || 'Công trình 1', created: Date.now()});
+      await kvSet('plan:'+id, oldPlan); await kvSet('state:'+id, st); await saveProjects();
+      const all = await phAllRaw(); await tx('photos','readwrite',s=>all.forEach(p=>{ if(!p.pid){ p.pid=id; s.put(p); } }));
+      await tx('kv','readwrite',s=>{ s.delete('plan'); s.delete('state'); });
+      await kvSet('cur', id);
+    }
+    await renderProjects();
+    const cur = await kvGet('cur');
+    if(cur && projects.some(p=>p.id===cur)) await openProject(cur);
+  }catch(e){ console.error(e); }
   syncSettingsUI();
 })();
 
@@ -354,6 +447,8 @@ function draw(){
     g.strokeStyle='rgba(10,132,255,.8)'; g.lineWidth=3/view.s; g.setLineDash([6/view.s,4/view.s]); g.stroke(); g.setLineDash([]);
   }
   S.anchors.forEach(a=>{ g.beginPath(); g.arc(a.x,a.y,5/view.s,0,7); g.fillStyle='#34c759'; g.fill(); });
+  const mk = 7/view.s;
+  (S.marks||[]).forEach(m=>{ g.beginPath(); g.moveTo(m.x,m.y-mk); g.lineTo(m.x+mk,m.y); g.lineTo(m.x,m.y+mk); g.lineTo(m.x-mk,m.y); g.closePath(); g.fillStyle='rgba(255,149,0,.9)'; g.fill(); g.lineWidth=1.5/view.s; g.strokeStyle='#fff'; g.stroke(); });
   scalePts.forEach(p=>{ g.beginPath(); g.arc(p.x,p.y,6/view.s,0,7); g.fillStyle='#0a84ff'; g.fill(); });
   if(S.pos) drawMarker(g, S.pos.x, S.pos.y, planHeading(), ms, S.fov);
 }
@@ -389,7 +484,8 @@ function setHint(text, buttons=[]){
 }
 function startMode(m){
   mode = m; ['nPos','nDir'].forEach(id=>$(id).classList.remove('on'));
-  if(m==='pos'){ $('nPos').classList.add('on'); setHint('Chạm vào chỗ anh đang đứng trên mặt bằng. Có thể kéo hoặc chụm 2 ngón để phóng to.', [['Hủy',cancelMode]]); }
+  if(m==='pos'){ $('nPos').classList.add('on'); setHint((S.marks?.length?'Chạm chỗ anh đang đứng. Chạm gần mốc cam (cột, cổng) thì chấm tự bắt đúng vào mốc. ':'Chạm vào chỗ anh đang đứng trên mặt bằng. Có thể kéo hoặc chụm 2 ngón để phóng to. ') , [['Đánh dấu mốc',()=>startMode('mark')],['Hủy',cancelMode]]); }
+  else if(m==='mark'){ setHint('Chạm lên các cột, góc nhà, cổng... để đánh dấu mốc cam. Chạm lại vào mốc để xóa. Khi sửa vị trí, chạm gần mốc là chấm bắt đúng vào đó.', [['Xong',()=>startMode('pos'),'pri']]); }
   else if(m==='dir'){
     if(!S.pos){ toast('Đặt vị trí trước đã'); return startMode('pos'); }
     ensureSensors();
@@ -402,12 +498,22 @@ function startMode(m){
 function cancelMode(){ mode=null; scalePts=[]; setHint(''); ['nPos','nDir'].forEach(id=>$(id).classList.remove('on')); draw(); }
 function onTap(p){
   if(p.x<0||p.y<0||p.x>S.planW||p.y>S.planH) return;
+  if(mode==='mark'){
+    const near = (S.marks||[]).findIndex(m=>Math.hypot(m.x-p.x,m.y-p.y)*view.s < 22);
+    if(near>=0) S.marks.splice(near,1); else (S.marks=S.marks||[]).push({x:p.x,y:p.y});
+    saveState(); draw(); return;
+  }
   if(mode==='pos'){
-    S.pos = {...p}; S.trail=[{...p}];
+    let snapped = false;
+    let best=null, bd=1e9; (S.marks||[]).forEach(m=>{ const d=Math.hypot(m.x-p.x,m.y-p.y)*view.s; if(d<bd){bd=d;best=m;} });
+    if(best && bd<30){ p = {x:best.x, y:best.y}; snapped = true; }
+    let msg = ''; try{ msg = learnFromFix(p); }catch(e){ console.error(e); }
+    S.pos = {...p}; S.trail.push({...p, fix:true}); if(S.trail.length>2000) S.trail.shift();
+    S.lastFix = {x:p.x, y:p.y, steps:S.steps};
     addAnchor(p);
     cancelMode(); saveState(); draw(); updateStatus();
     if(S.headOffset==null) setTimeout(()=>startMode('dir'),300);
-    else toast('Đã đặt vị trí');
+    else toast((snapped?'Đã đặt vị trí đúng vào mốc. ':'Đã đặt vị trí. ') + (msg||''), msg?4000:2200);
   } else if(mode==='dir'){
     if(devHead==null){ toast('Chưa đọc được la bàn. Kiểm tra quyền cảm biến.'); ensureSensors(true); return; }
     const pa = Math.atan2(p.x-S.pos.x, -(p.y-S.pos.y))*R2D;
@@ -419,6 +525,28 @@ function onTap(p){
   else if(mode==='scale2'){ scalePts.push(p); draw(); setHint(''); openSheet('scaleSheet'); setTimeout(()=>$('scaleM').focus(),200); }
 }
 $('nPos').onclick = ()=> mode==='pos'?cancelMode():startMode('pos');
+$('fixBtn').onclick = ()=> startMode('pos');
+// when the user corrects the dot after walking, learn step length and compass drift from the error
+function learnFromFix(p){
+  const lf = S.lastFix; if(!lf || !S.pos || !S.pxPerM || useGps()) return '';
+  const n = S.steps - lf.steps; if(n < 12) return '';
+  const ex = S.pos.x-lf.x, ey = S.pos.y-lf.y, ax = p.x-lf.x, ay = p.y-lf.y;
+  const est = Math.hypot(ex,ey), act = Math.hypot(ax,ay);
+  if(est < 5*S.pxPerM || act < 5*S.pxPerM) return '';
+  // only learn when the walk was fairly straight (estimated path ≈ straight line)
+  let path = 0, start = S.trail.findIndex(t=>t.fix && Math.abs(t.x-lf.x)<.01 && Math.abs(t.y-lf.y)<.01);
+  if(start<0) return ''; for(let i=start+1;i<S.trail.length;i++) path += Math.hypot(S.trail[i].x-S.trail[i-1].x, S.trail[i].y-S.trail[i-1].y);
+  if(est < path*0.85) return '';
+  const ratio = Math.min(1.5, Math.max(0.65, act/est));
+  const oldStep = S.stepLen;
+  S.stepLen = Math.round(Math.min(1.2, Math.max(0.3, S.stepLen * (1 + (ratio-1)*0.6)))*100)/100;
+  const dAng = angDiff(Math.atan2(ax,-ay)*R2D, Math.atan2(ex,-ey)*R2D);
+  let out = '';
+  if(Math.abs(dAng) < 35 && S.headOffset!=null){ S.headOffset = norm(S.headOffset + dAng*0.5); if(Math.abs(dAng)>=4) out += `Lệch hướng ${Math.round(dAng)}°, đã bù một nửa. `; }
+  if(Math.abs(S.stepLen-oldStep)>=0.01) out += `Bước chân chỉnh từ ${oldStep.toFixed(2)} thành ${S.stepLen.toFixed(2)} m.`;
+  syncSettingsUI();
+  return out;
+}
 $('nDir').onclick = ()=> mode==='dir'?cancelMode():startMode('dir');
 $('sScale').onclick = ()=>{ closeSheet('setSheet'); startMode('scale1'); };
 $('scaleCancel').onclick = ()=>{ closeSheet('scaleSheet'); cancelMode(); };
@@ -505,6 +633,7 @@ function onStep(){
   S.trail.push({...S.pos}); if(S.trail.length>2000) S.trail.shift();
   updateStatus(); draw(); savePosSoon();
 }
+function stopTracking(){ S.tracking=false; $('nTrack').classList.remove('on'); $('nTrackT').textContent='Bắt đầu đi'; $('fixBtn').classList.remove('show'); }
 let saveT; function savePosSoon(){ clearTimeout(saveT); saveT=setTimeout(saveState,1500); }
 $('nTrack').onclick = ()=>{
   if(!S.pos){ toast('Đặt vị trí trước đã'); return startMode('pos'); }
@@ -512,7 +641,8 @@ $('nTrack').onclick = ()=>{
   if(!S.pxPerM && !useGps()){ setHint('Chưa có tỷ lệ mặt bằng nên app chưa biết mỗi bước đi bao xa.', [['Đặt tỷ lệ',()=>startMode('scale1'),'pri'],['Hủy',cancelMode]]); return; }
   ensureSensors(); S.tracking = !S.tracking;
   $('nTrack').classList.toggle('on', S.tracking); $('nTrackT').textContent = S.tracking ? 'Đang theo dõi' : 'Bắt đầu đi';
-  if(S.tracking){ startGps(); toast('Cầm điện thoại hướng về phía trước khi đi. Nếu chấm đỏ lệch, bấm "Đặt vị trí" để sửa.',3500); }
+  $('fixBtn').classList.toggle('show', S.tracking);
+  if(S.tracking){ if(!S.lastFix && S.pos) S.lastFix = {x:S.pos.x, y:S.pos.y, steps:S.steps}; if(S.pos && !S.trail.some(t=>t.fix)) S.trail.push({...S.pos, fix:true}); startGps(); toast('Cầm điện thoại hướng về phía trước khi đi. Nếu chấm đỏ lệch, bấm "Đặt vị trí" để sửa.',3500); }
   updateStatus();
 };
 
@@ -571,7 +701,7 @@ setInterval(()=>{ if($('main').classList.contains('show')){ draw(); updateStatus
 function openSheet(id){ $(id).classList.add('show'); }
 function closeSheet(id){ $(id).classList.remove('show'); }
 function syncSettingsUI(){
-  $('sStep').value = S.stepLen; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||'';
+  $('sStep').value = S.stepLen; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||''; $('sAskNote').value = S.askNote===false?'0':'1';
   $('anchorN').textContent = S.anchors.length;
   $('scaleTxt').textContent = S.pxPerM ? ('Đã đặt: 1 m = ' + S.pxPerM.toFixed(2) + ' điểm ảnh trên mặt bằng.' + (gpsT?' (tính từ GPS)':'')) : 'Chưa đặt tỷ lệ. Cần đặt để app biết mỗi bước đi bao xa trên mặt bằng.';
 }
@@ -580,7 +710,9 @@ $('sClose').onclick = ()=>{
   S.stepLen = Math.min(1.2,Math.max(.3, parseFloat($('sStep').value)||.7));
   S.fov = Math.min(120,Math.max(20, parseFloat($('sFov').value)||65));
   S.inset = $('sInset').value; S.insetPct = Math.min(50,Math.max(15, parseFloat($('sSize').value)||30));
-  S.gpsMode = $('sGps').value; S.project = $('sProject').value.trim();
+  S.gpsMode = $('sGps').value; S.project = $('sProject').value.trim(); S.askNote = $('sAskNote').value==='1';
+  const pr = projects.find(x=>x.id===curPid); if(pr && S.project && pr.name!==S.project){ pr.name = S.project; saveProjects(); }
+  $('planName').textContent = S.project || S.planName || 'Mặt bằng';
   saveState(); closeSheet('setSheet'); draw();
 };
 document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{ if(e.target===s && s.id!=='permSheet') s.classList.remove('show'); }));
@@ -774,34 +906,99 @@ $('nativeCam').onchange = async e=>{
 function snapshotState(){ return {pos: S.pos?{...S.pos}:null, ph: planHeading(), head: devHead, gps: gps && Date.now()-gps.t<20000 ? {...gps} : null, t: new Date()}; }
 
 async function finishPhoto(c, snap){
-  const g = c.getContext('2d'), W = c.width, H = c.height;
-  const no = photoCount + 1;
-  // inset (temporarily use snapshot pose)
-  const keepPos = S.pos, keepHead = devHead; S.pos = snap.pos; devHead = snap.head;
+  // keep the clean photo; the plan inset and captions are drawn when the photo is shown or exported
+  const raw = await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
+  const tw = 360, tc = document.createElement('canvas'); tc.width=tw; tc.height=Math.round(tw*c.height/c.width); tc.getContext('2d').drawImage(c,0,0,tc.width,tc.height);
+  const thumb = await new Promise(r=>tc.toBlob(r,'image/jpeg',0.7));
+  const all = await phAll(); const no = all.reduce((m,p)=>Math.max(m,p.no||0),0) + 1;
+  const rec = {pid:curPid, no, raw, thumb, x:snap.pos?.x, y:snap.pos?.y, ph:snap.ph, head:snap.head, gps:snap.gps, t:snap.t.getTime(), note:''};
+  if(S.askNote!==false){
+    const note = await askNote(rec);
+    if(note===null){ toast('Đã bỏ ảnh'); return; }
+    rec.note = note;
+  }
+  await phAdd(rec); photoCount++; setCount();
+  toast(`Đã lưu ảnh #${no}` + (rec.note?' kèm ghi chú':'') + '. Vào "Ảnh" để lưu về máy hoặc xuất báo cáo.');
+}
+let noteResolve = null;
+function askNote(rec){
+  return new Promise(res=>{
+    noteResolve = res;
+    $('noteImg').src = URL.createObjectURL(rec.thumb);
+    $('noteLab').textContent = `Ghi chú cho ảnh #${rec.no}` + (rec.head!=null?` (hướng ${Math.round(rec.head)}° ${dirName(rec.head)})`:'');
+    $('noteTxt').value = ''; $('noteHelp').textContent = SR ? '' : 'Muốn nói thay vì gõ: bấm biểu tượng micro trên bàn phím điện thoại.';
+    $('noteMic').style.display = SR ? '' : 'none';
+    openSheet('noteSheet');
+  });
+}
+const endNote = v => { stopMic(); closeSheet('noteSheet'); const r = noteResolve; noteResolve = null; r && r(v); };
+$('noteOk').onclick = ()=> endNote($('noteTxt').value.trim());
+$('noteSkip').onclick = ()=> endNote('');
+$('noteTxt').addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); endNote($('noteTxt').value.trim()); } });
+
+/* speech to text (Chrome on Android; elsewhere the keyboard mic works) */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec0 = null, micBtn = null;
+function stopMic(){ try{ rec0 && rec0.stop(); }catch(e){} rec0 = null; if(micBtn){ micBtn.classList.remove('micrec'); micBtn.textContent='Nói ghi chú'; micBtn=null; } }
+function startMic(btn, ta){
+  if(rec0){ stopMic(); return; }
+  const r = new SR(); r.lang='vi-VN'; r.interimResults=true; r.continuous=true;
+  const base = ta.value ? ta.value.replace(/\s*$/,' ') : '';
+  r.onresult = e=>{ let t=''; for(let i=0;i<e.results.length;i++) t += e.results[i][0].transcript; ta.value = base + t; };
+  r.onerror = e=>{ toast('Không nghe được: '+e.error); stopMic(); };
+  r.onend = ()=> stopMic();
+  try{ r.start(); }catch(e){ toast('Không bật được micro'); return; }
+  rec0 = r; micBtn = btn; btn.classList.add('micrec'); btn.textContent='Đang nghe... bấm để dừng';
+}
+$('noteMic').onclick = ()=> startMic($('noteMic'), $('noteTxt'));
+$('vMic').onclick = ()=> startMic($('vMic'), $('vNote'));
+if(!SR) $('vMic').style.display='none';
+
+/* draw the final photo: clean photo + plan inset + caption + note */
+async function compose(p, maxW){
+  if(!p.raw) { const img = await blobToImg(p.blob); const c=document.createElement('canvas'); c.width=img.naturalWidth; c.height=img.naturalHeight; c.getContext('2d').drawImage(img,0,0); return c; }
+  const img = await blobToImg(p.raw);
+  const k = maxW ? Math.min(1, maxW/img.naturalWidth) : 1;
+  const c = document.createElement('canvas'), W = c.width = Math.round(img.naturalWidth*k), H = c.height = Math.round(img.naturalHeight*k);
+  const g = c.getContext('2d'); g.drawImage(img,0,0,W,H);
+  const keepPos = S.pos, keepHead = devHead, keepOff = S.headOffset;
+  S.pos = p.x!=null ? {x:p.x,y:p.y} : null; S.headOffset = 0; devHead = p.ph;
   const iw = Math.round(W * S.insetPct/100), m = Math.round(Math.min(W,H)*0.02);
   const ic = document.createElement('canvas'); ic.width = iw; ic.height = Math.round(iw * (S.inset==='zoom'?1:S.planH/S.planW));
   const ih = drawInset(ic.getContext('2d'), iw);
-  S.pos = keepPos; devHead = keepHead;
+  S.pos = keepPos; devHead = keepHead; S.headOffset = keepOff;
   g.drawImage(ic, W-iw-m, m);
-  // caption bar under inset
   const fs = Math.max(12, Math.round(iw/14));
   const lines = [
-    `Ảnh #${no}` + (snap.head!=null ? `  ·  Hướng ${Math.round(snap.head)}° ${dirName(snap.head)}` : ''),
-    stamp(snap.t) + (snap.gps ? `  ·  ${snap.gps.lat.toFixed(6)}, ${snap.gps.lon.toFixed(6)}` : ''),
+    `Ảnh #${p.no}` + (p.head!=null ? `  ·  Hướng ${Math.round(p.head)}° ${dirName(p.head)}` : ''),
+    stamp(new Date(p.t)) + (p.gps ? `  ·  ${p.gps.lat.toFixed(6)}, ${p.gps.lon.toFixed(6)}` : ''),
   ];
   if(S.project) lines.unshift(S.project);
-  g.font = `600 ${fs}px system-ui, sans-serif`;
+  g.font = `600 ${fs}px system-ui, sans-serif`; g.textBaseline='top';
   const bh = lines.length*fs*1.35 + fs*0.5;
   g.fillStyle='rgba(0,0,0,.65)'; g.fillRect(W-iw-m, m+ih, iw, bh);
-  g.fillStyle='#fff'; g.textBaseline='top';
+  g.fillStyle='#fff';
   lines.forEach((l,i)=>{ let t=l; while(g.measureText(t).width > iw-fs*0.6 && t.length>4) t=t.slice(0,-2); g.fillText(t, W-iw-m+fs*0.3, m+ih+fs*0.3+i*fs*1.35); });
-  const blob = await new Promise(r=>c.toBlob(r,'image/jpeg',0.9));
-  const tw = 360, tc = document.createElement('canvas'); tc.width=tw; tc.height=Math.round(tw*H/W); tc.getContext('2d').drawImage(c,0,0,tc.width,tc.height);
-  const thumb = await new Promise(r=>tc.toBlob(r,'image/jpeg',0.7));
-  const rec = {no, blob, thumb, x:snap.pos?.x, y:snap.pos?.y, ph:snap.ph, head:snap.head, gps:snap.gps, t:snap.t.getTime(), project:S.project};
-  await phAdd(rec); photoCount++; setCount();
-  toast(`Đã lưu ảnh #${no} trong app. Vào "Ảnh" để lưu về máy.`);
+  if(p.note){
+    const nfs = Math.max(14, Math.round(Math.min(W,H)/26));
+    g.font = `600 ${nfs}px system-ui, sans-serif`;
+    const nl = wrapText(g, p.note, W - nfs*2).slice(0,4);
+    const nh = nl.length*nfs*1.3 + nfs*0.8;
+    g.fillStyle='rgba(0,0,0,.65)'; g.fillRect(0, H-nh, W, nh);
+    g.fillStyle='#fff'; nl.forEach((l,i)=>g.fillText(l, nfs, H-nh+nfs*0.4+i*nfs*1.3));
+  }
+  return c;
 }
+function wrapText(g, text, maxW){
+  const out = [];
+  String(text).split(/\n/).forEach(par=>{
+    let line = '';
+    par.split(/\s+/).forEach(w=>{ const t = line ? line+' '+w : w; if(g.measureText(t).width > maxW && line){ out.push(line); line = w; } else line = t; });
+    out.push(line);
+  });
+  return out;
+}
+const toJpeg = (c,q=0.9) => new Promise(r=>c.toBlob(r,'image/jpeg',q));
 function setCount(){ $('galCount').textContent = photoCount; $('galCount2').textContent = photoCount; }
 
 /* ============ gallery ============ */
@@ -815,16 +1012,22 @@ async function openGallery(){
   photos.slice().reverse().forEach(p=>{
     const f = document.createElement('figure'), i = document.createElement('img'), cap = document.createElement('figcaption');
     i.src = URL.createObjectURL(p.thumb); i.alt = 'Ảnh #'+p.no;
-    cap.textContent = `#${p.no} · ${stamp(new Date(p.t))}` + (p.head!=null?` · ${Math.round(p.head)}° ${dirName(p.head)}`:'');
+    cap.textContent = `#${p.no} · ${stamp(new Date(p.t))}` + (p.head!=null?` · ${Math.round(p.head)}° ${dirName(p.head)}`:'') + (p.note?` · ${p.note}`:'');
     f.append(i,cap); f.onclick = ()=>openViewer(p); L.appendChild(f);
   });
 }
-function openViewer(p){
-  cur = p; $('vImg').src = URL.createObjectURL(p.blob);
+async function openViewer(p){
+  cur = p; $('vImg').src = URL.createObjectURL(p.thumb);
   $('vMeta').textContent = `Ảnh #${p.no} · ${stamp(new Date(p.t))}` + (p.gps?` · GPS ${p.gps.lat.toFixed(6)}, ${p.gps.lon.toFixed(6)} (±${Math.round(p.gps.acc)} m)`:'');
+  $('vNote').value = p.note||''; $('vNote').style.display = $('vNoteRow').style.display = p.raw ? '' : 'none';
   openSheet('viewer');
+  const c = await compose(p, 1600); if(cur===p) $('vImg').src = URL.createObjectURL(await toJpeg(c,0.85));
 }
-const photoName = p => `Anh_${String(p.no).padStart(3,'0')}_${fileStamp(new Date(p.t))}.jpg`;
+$('vNoteSave').onclick = async ()=>{ stopMic(); cur.note = $('vNote').value.trim(); await phPut(cur); toast('Đã lưu ghi chú'); openViewer(cur); openGallery(); };
+const safeName = t => (t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').replace(/[^\w-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,40);
+const photoName = p => `${safeName(S.project)?safeName(S.project)+'_':''}Anh_${String(p.no).padStart(3,'0')}_${fileStamp(new Date(p.t))}.jpg`;
+const photoFile = async p => new File([p.raw ? await toJpeg(await compose(p),0.92) : p.blob], photoName(p), {type:'image/jpeg'});
+function busy(t){ $('busy').classList.toggle('show', !!t); if(t) $('busyTxt').textContent = t; }
 async function saveFiles(files){
   // share sheet (lets iPhone "Lưu hình ảnh"), else download
   try{
@@ -835,38 +1038,109 @@ async function saveFiles(files){
     await new Promise(r=>setTimeout(r,350));
   }
 }
-$('vSave').onclick = ()=> saveFiles([new File([cur.blob], photoName(cur), {type:'image/jpeg'})]);
-$('vClose').onclick = ()=> closeSheet('viewer');
+const saveCur = async ()=>{ busy('Đang chuẩn bị ảnh...'); const f = await photoFile(cur); busy(''); saveFiles([f]); };
+$('vSave').onclick = saveCur;
+$('vClose').onclick = ()=> { stopMic(); closeSheet('viewer'); };
 $('vDel').onclick = async ()=>{
   if($('vDel').dataset.c!=='1'){ $('vDel').dataset.c='1'; $('vDel').textContent='Bấm lần nữa để xóa'; setTimeout(()=>{ $('vDel').dataset.c=''; $('vDel').textContent='Xóa'; },2500); return; }
   $('vDel').dataset.c=''; $('vDel').textContent='Xóa';
   await phDel(cur.id); closeSheet('viewer'); openGallery();
 };
-$('galSaveAll').onclick = async ()=>{ if(!photos.length) return; await saveFiles(photos.map(p=>new File([p.blob], photoName(p), {type:'image/jpeg'}))); };
+$('galSaveAll').onclick = async ()=>{
+  if(!photos.length) return; const files = [];
+  for(let i=0;i<photos.length;i++){ busy(`Đang chuẩn bị ảnh ${i+1}/${photos.length}...`); files.push(await photoFile(photos[i])); }
+  busy(''); await saveFiles(files);
+};
 
 /* summary plan: all photo positions numbered */
-$('galSheet').onclick = async ()=>{
-  if(!S.planImg){ const plan = await kvGet('plan'); if(!plan) return; const img = await blobToImg(plan); S.planImg=img; S.planW=img.naturalWidth; S.planH=img.naturalHeight; }
+async function summaryCanvas(list, title){
   const k = Math.min(1, 4000/Math.max(S.planW,S.planH));
   const c = document.createElement('canvas'); c.width=Math.round(S.planW*k); c.height=Math.round(S.planH*k);
   const g = c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.scale(k,k); g.drawImage(S.planImg,0,0);
   const ms = Math.max(S.planW,S.planH)/90;
-  photos.filter(p=>p.x!=null).forEach(p=>{
+  list.filter(p=>p.x!=null).forEach(p=>{
     drawMarker(g, p.x, p.y, p.ph, ms, S.fov);
     g.font = `700 ${ms*1.6}px system-ui, sans-serif`; g.textBaseline='middle'; g.lineWidth=ms*.35; g.strokeStyle='#fff'; g.fillStyle='#c00';
     const la = p.ph!=null ? (p.ph+180)*D2R : 0.8, lx = p.x+Math.sin(la)*ms*2.2, ly = p.y-Math.cos(la)*ms*2.2;
     g.textAlign='center'; g.strokeText(String(p.no), lx, ly); g.fillText(String(p.no), lx, ly); g.textAlign='start';
   });
   g.setTransform(1,0,0,1,0,0);
-  const fs = Math.round(c.width/70); g.font=`600 ${fs}px system-ui, sans-serif`; g.fillStyle='rgba(255,255,255,.9)';
-  const title = (S.project||S.planName||'Mặt bằng') + ' · Sơ đồ vị trí chụp ảnh · ' + stamp(new Date());
-  g.fillRect(0,0,g.measureText(title).width+fs*1.2,fs*2); g.fillStyle='#111'; g.textBaseline='middle'; g.fillText(title, fs*0.6, fs);
-  const blob = await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
-  cur = {blob, no:0, t:Date.now(), id:null};
+  if(title){
+    const fs = Math.round(c.width/70); g.font=`600 ${fs}px system-ui, sans-serif`; g.fillStyle='rgba(255,255,255,.9)';
+    g.fillRect(0,0,g.measureText(title).width+fs*1.2,fs*2); g.fillStyle='#111'; g.textBaseline='middle'; g.fillText(title, fs*0.6, fs);
+  }
+  return c;
+}
+$('galSheet').onclick = async ()=>{
+  const c = await summaryCanvas(photos, (S.project||S.planName||'Mặt bằng') + ' · Sơ đồ vị trí chụp ảnh · ' + stamp(new Date()));
+  const blob = await toJpeg(c,0.92);
+  cur = null;
   $('vImg').src = URL.createObjectURL(blob); $('vMeta').textContent = 'Sơ đồ đánh số các vị trí và hướng chụp. Số trên sơ đồ trùng số "Ảnh #" in trên từng tấm.';
-  $('vSave').onclick = ()=> saveFiles([new File([blob], `SoDo_ViTriAnh_${fileStamp(new Date())}.jpg`, {type:'image/jpeg'})]);
+  $('vNote').style.display = $('vNoteRow').style.display = 'none';
+  $('vSave').onclick = ()=> saveFiles([new File([blob], `${safeName(S.project)||'SoDo'}_SoDo_ViTriAnh_${fileStamp(new Date())}.jpg`, {type:'image/jpeg'})]);
   $('vDel').style.display='none'; openSheet('viewer');
-  $('vClose').onclick = ()=>{ closeSheet('viewer'); $('vDel').style.display=''; $('vSave').onclick = ()=> saveFiles([new File([cur.blob], photoName(cur), {type:'image/jpeg'})]); $('vClose').onclick=()=>closeSheet('viewer'); };
+  $('vClose').onclick = ()=>{ closeSheet('viewer'); $('vDel').style.display=''; $('vSave').onclick = saveCur; $('vClose').onclick=()=>{ stopMic(); closeSheet('viewer'); }; };
+};
+
+/* ============ PDF report ============ */
+$('galPdf').onclick = async ()=>{
+  if(!photos.length){ toast('Chưa có ảnh để xuất'); return; }
+  if(!window.jspdf){ toast('Chưa tải được thư viện PDF (cần mạng)'); return; }
+  try{
+    const PW = 1240, PH = 1754, M = 70;    // A4 at 150 dpi
+    const doc = new jspdf.jsPDF({orientation:'portrait', unit:'px', format:[PW,PH], hotfixes:['px_scaling'], compress:true});
+    const title = S.project || S.planName || 'Khảo sát hiện trạng';
+    const list = photos.slice().sort((a,b)=>a.no-b.no);
+    const page = () => { const c=document.createElement('canvas'); c.width=PW; c.height=PH; const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,PW,PH); g.fillStyle='#111'; g.textBaseline='top'; return [c,g]; };
+    const footer = (g,n,tot) => { g.font='400 20px system-ui, sans-serif'; g.fillStyle='#777'; g.fillText(`${title} · trang ${n}/${tot}`, M, PH-M+20); g.fillStyle='#111'; };
+    const per = 2, tot = 1 + Math.ceil(list.length/per);
+    // page 1: cover + summary plan
+    busy('Đang tạo trang sơ đồ...');
+    let [c,g] = page();
+    g.font='700 46px system-ui, sans-serif'; wrapText(g, title, PW-2*M).slice(0,2).forEach((l,i)=>g.fillText(l, M, M+i*56));
+    g.font='400 26px system-ui, sans-serif'; g.fillStyle='#444';
+    const dates = list.map(p=>p.t); const d0 = new Date(Math.min(...dates)), d1 = new Date(Math.max(...dates));
+    g.fillText(`Báo cáo ảnh hiện trạng · ${list.length} ảnh · chụp ${stamp(d0)}` + (stamp(d1).slice(0,10)!==stamp(d0).slice(0,10)?` đến ${stamp(d1)}`:''), M, M+130);
+    g.fillText('Sơ đồ vị trí và hướng chụp (số trên sơ đồ trùng số ảnh):', M, M+175);
+    const sc = await summaryCanvas(list, '');
+    const sw = PW-2*M, sh = Math.min(PH-M*2-300-260, sw*sc.height/sc.width), sww = sh*sc.width/sc.height;
+    g.drawImage(sc, M+(sw-sww)/2, M+225, sww, sh); g.strokeStyle='#999'; g.lineWidth=2; g.strokeRect(M+(sw-sww)/2, M+225, sww, sh);
+    // index list under the plan
+    let y = M+225+sh+30; g.font='400 21px system-ui, sans-serif'; g.fillStyle='#222';
+    const colW = (PW-2*M)/2;
+    list.forEach((p,i)=>{
+      const col = i%2, row = Math.floor(i/2), yy = y + row*30; if(yy > PH-M-40) return;
+      let t = `#${p.no}  ${p.head!=null?Math.round(p.head)+'° '+dirName(p.head):''}  ${p.note||''}`;
+      while(g.measureText(t).width > colW-20 && t.length>5) t = t.slice(0,-2);
+      g.fillText(t, M+col*colW, yy);
+    });
+    footer(g,1,tot);
+    doc.addImage(c.toDataURL('image/jpeg',0.85),'JPEG',0,0,PW,PH);
+    // photo pages, 2 photos per page
+    for(let i=0;i<list.length;i+=per){
+      busy(`Đang tạo báo cáo: ảnh ${i+1}/${list.length}...`);
+      [c,g] = page(); doc.addPage([PW,PH],'portrait');
+      const slotH = (PH-2*M-40)/per;
+      for(let j=0;j<per && i+j<list.length;j++){
+        const p = list[i+j], pc = await compose(p, 1800);
+        const top = M + j*slotH, capH = 110, avH = slotH-capH-30, avW = PW-2*M;
+        const k = Math.min(avW/pc.width, avH/pc.height), w = pc.width*k, h = pc.height*k;
+        g.drawImage(pc, M+(avW-w)/2, top, w, h);
+        let yy = top+h+14;
+        g.font='700 26px system-ui, sans-serif'; g.fillStyle='#111';
+        g.fillText(`Ảnh #${p.no}` + (p.head!=null?` · Hướng ${Math.round(p.head)}° ${dirName(p.head)}`:'') + ` · ${stamp(new Date(p.t))}`, M, yy); yy+=36;
+        g.font='400 23px system-ui, sans-serif'; g.fillStyle='#333';
+        if(p.note){ wrapText(g, 'Ghi chú: '+p.note, avW).slice(0,2).forEach(l=>{ g.fillText(l, M, yy); yy+=30; }); }
+        if(p.gps){ g.fillStyle='#666'; g.fillText(`GPS ${p.gps.lat.toFixed(6)}, ${p.gps.lon.toFixed(6)} (±${Math.round(p.gps.acc)} m)`, M, yy); }
+      }
+      footer(g, 2+i/per, tot);
+      doc.addImage(c.toDataURL('image/jpeg',0.85),'JPEG',0,0,PW,PH);
+    }
+    busy('Đang lưu file PDF...');
+    const blob = doc.output('blob');
+    busy('');
+    await saveFiles([new File([blob], `BaoCao_${safeName(title)||'KhaoSat'}_${fileStamp(new Date())}.pdf`, {type:'application/pdf'})]);
+  }catch(e){ busy(''); console.error(e); toast('Lỗi tạo PDF: '+e.message, 4000); }
 };
 
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveState(); });
