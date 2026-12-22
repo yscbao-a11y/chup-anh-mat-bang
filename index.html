@@ -101,6 +101,10 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
 #viewer textarea{min-height:60px;margin-top:8px}
 #fixBtn{position:absolute;right:10px;bottom:10px;display:none;background:#ff3b30;border-color:#ff3b30;color:#fff;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35)}
 #fixBtn.show{display:block}
+#mapNorth{position:absolute;right:10px;top:10px;width:48px;height:48px;border-radius:50%;padding:0;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid #ccd;box-shadow:0 2px 8px rgba(0,0,0,.25);transition:transform .2s}
+#mapFollow{position:absolute;left:10px;bottom:10px;display:none;background:#0a84ff;border-color:#0a84ff;color:#fff;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#mapFollow.show{display:block}
+#hint{z-index:2}
 #busy{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:60;color:#fff;font-size:17px;text-align:center;padding:20px}
 #busy.show{display:flex}
 </style>
@@ -122,7 +126,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <input type="file" id="fileIn" accept="image/*,application/pdf,.pdf" hidden>
   <p class="small" id="loadMsg"></p>
   <p class="small" id="offMsg"></p>
-  <p class="small">Phiên bản 8 (18/12/2026)</p>
+  <p class="small">Phiên bản 9 (22/12/2026)</p>
 </section>
 
 <!-- MAP -->
@@ -135,6 +139,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <div id="status">
     <span>Hướng <b id="stHead">--</b></span>
     <span>Bước <b id="stSteps">0</b></span>
+    <span>Sai số <b id="stUnc">--</b></span>
     <span>Nguồn <b id="stSrc">--</b></span>
     <span id="stGpsWrap">GPS <b id="stGps">--</b></span>
   </div>
@@ -143,6 +148,8 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <div id="mapWrap">
     <canvas id="map"></canvas>
     <button id="fixBtn">Sửa vị trí</button>
+    <button id="mapNorth" aria-label="Xoay mặt bằng"><svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 2l5 12h-10z" fill="#ff3b30"/><path d="M12 22l-5-8h10z" fill="#8a96a3"/></svg></button>
+    <button id="mapFollow">Về vị trí của tôi</button>
     <div id="hint"><div id="hintText"></div><div class="row" id="hintRow"></div></div>
   </div>
   <nav>
@@ -189,6 +196,8 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
 <!-- SHEETS -->
 <div class="sheet" id="setSheet"><div>
   <h2>Cài đặt</h2>
+  <label for="sHead">Cách xác định hướng</label>
+  <select id="sHead"><option value="fuse">Con quay + la bàn (khuyên dùng)</option><option value="gyro">Chỉ con quay (nhà xưởng nhiều thép, máy móc)</option><option value="compass">Chỉ la bàn</option></select>
   <label for="sSens">Độ nhạy đếm bước</label>
   <select id="sSens"><option value="high">Cao (đi chậm, cầm máy chắc tay)</option><option value="mid">Vừa</option><option value="low">Thấp (hay đếm thừa bước)</option></select>
   <label for="sStep">Chiều dài một bước chân (m)</label>
@@ -211,7 +220,7 @@ textarea{background:#0f1922;border:1px solid var(--line);border-radius:10px;padd
   <select id="sAskNote"><option value="1">Hỏi ghi chú ngay sau khi chụp</option><option value="0">Không hỏi, thêm sau trong mục Ảnh</option></select>
   <div class="row"><button id="sClearAnch">Xóa điểm neo GPS</button><button id="sNewPlan">Đổi mặt bằng</button></div>
   <div class="row"><button id="sDiag">Xem dữ liệu cảm biến</button></div>
-  <p class="small">Phiên bản 8 (18/12/2026)</p>
+  <p class="small">Phiên bản 9 (22/12/2026)</p>
   <div class="row"><button id="sClose" class="pri">Xong</button></div>
 </div></div>
 
@@ -308,15 +317,11 @@ const S = {
   trail:[],
   tracking:false, steps:0,
 };
-const view = {s:1, tx:0, ty:0};
-let mode = null;   // 'pos' | 'dir' | 'scale1' | 'scale2'
-let scalePts = [];
-let devHead = null;     // smoothed device heading (degrees, compass frame)
 let gps = null;         // {lat,lon,acc,t}
 let gpsT = null;        // similarity transform from local meters → plan
 let photoCount = 0;
 let curPid = null, projects = [];
-const DEF = {pos:null,headOffset:null,pxPerM:null,stepLen:0.7,fov:65,inset:'full',insetPct:30,gpsMode:'off',project:'',anchors:[],planName:'',marks:[],askNote:true,sens:'mid',lastFix:null,trail:[],steps:0};
+const DEF = {pos:null,headOffset:null,pxPerM:null,stepLen:0.7,fov:65,inset:'full',insetPct:30,gpsMode:'off',project:'',anchors:[],planName:'',marks:[],askNote:true,sens:'mid',headSrc:'fuse',mapMode:'north',lastFix:null,trail:[],steps:0};
 const KEYS = Object.keys(DEF);
 function saveState(){
   if(!curPid) return;
@@ -368,6 +373,8 @@ async function setPlan(blob, name, fresh){
   $('planName').textContent = S.project || S.planName || 'Mặt bằng';
   photoCount = (await phAll()).length; setCount();
   show('main'); fitView(); draw(); updateStatus();
+  disp.ok = false; shownHead = null; walkedM = 0;
+  if(S.pos && S.pxPerM){ follow = true; zoomToWalk(); }
   if(!needIOSPerm()) attachSensors(); else if(!sensorsOn) openSheet('permSheet');
   if(!fresh) autoTrack();
   if(fresh) startMode('pos');
@@ -425,24 +432,38 @@ async function renderProjects(){
   syncSettingsUI();
 })();
 
-/* ============ map view ============ */
+/* ============ map view ============
+   The view is described by the plan point shown at the centre of the screen (cx, cy), the zoom (s, screen px per plan px)
+   and the rotation (rot, degrees). "Bắc lên" keeps the plan upright; "Hướng lên" turns the plan so the way the
+   camera points is always up. In follow mode the centre tracks the dot. */
 const map = $('map'), mctx = map.getContext('2d');
-function resizeMap(){ const r=map.getBoundingClientRect(), d=devicePixelRatio||1; map.width=r.width*d; map.height=r.height*d; draw(); }
-addEventListener('resize', ()=>{ if($('main').classList.contains('show')) resizeMap(); });
-function fitView(){
-  resizeMap();
-  const r = map.getBoundingClientRect();
-  if(!S.planW) return;
-  view.s = Math.min(r.width/S.planW, r.height/S.planH)*0.95;
-  view.tx = (r.width - S.planW*view.s)/2; view.ty = (r.height - S.planH*view.s)/2;
-  draw();
+const view = {cx:0, cy:0, s:1, rot:0};
+let follow = true, mapDirty = true, cssW = 1, cssH = 1;
+const disp = {x:0, y:0, ok:false};          // dot as drawn (glides towards S.pos)
+let shownHead = null;                        // heading as drawn (smoothed)
+function resizeMap(){
+  const r = map.getBoundingClientRect(), d = devicePixelRatio||1;
+  if(!r.width) return;
+  cssW = r.width; cssH = r.height; map.width = Math.round(r.width*d); map.height = Math.round(r.height*d); mapDirty = true;
 }
-const toPlan = (sx,sy) => ({x:(sx-view.tx)/view.s, y:(sy-view.ty)/view.s});
+addEventListener('resize', ()=>{ if($('main').classList.contains('show')) resizeMap(); });
+screen.orientation?.addEventListener?.('change', ()=>setTimeout(resizeMap, 250));
+function fitView(){
+  resizeMap(); if(!S.planW) return;
+  view.cx = S.planW/2; view.cy = S.planH/2; view.rot = 0;
+  view.s = Math.min(cssW/S.planW, cssH/S.planH)*0.95;
+  follow = false; mapDirty = true;
+}
+const viewR = () => -view.rot*D2R;
+function toScreen(p){ const r=viewR(), c=Math.cos(r), sn=Math.sin(r), dx=p.x-view.cx, dy=p.y-view.cy;
+  return {x: cssW/2 + view.s*(c*dx - sn*dy), y: cssH/2 + view.s*(sn*dx + c*dy)}; }
+function toPlan(sx, sy){ const r=-viewR(), c=Math.cos(r), sn=Math.sin(r), dx=(sx-cssW/2)/view.s, dy=(sy-cssH/2)/view.s;
+  return {x: view.cx + c*dx - sn*dy, y: view.cy + sn*dx + c*dy}; }
 function planHeading(){ return (devHead==null || S.headOffset==null) ? null : norm(devHead + S.headOffset); }
-function markerSize(){ return Math.max(S.planW,S.planH)/60; }
+function draw(){ mapDirty = true; }
 
-function drawMarker(g, x, y, ph, size, fov, scaleK){
-  // view cone + dot. ph: plan angle (0 = up, clockwise) or null
+function drawMarker(g, x, y, ph, size, fov){
+  // view cone + dot. ph: plan angle (0 = up on the plan, clockwise) or null
   const r = size*3.2;
   if(ph!=null){
     const a = (ph-90)*D2R, h = fov/2*D2R;
@@ -454,65 +475,124 @@ function drawMarker(g, x, y, ph, size, fov, scaleK){
   g.lineWidth=Math.max(1,size*.2); g.strokeStyle='#fff'; g.stroke();
 }
 
-function draw(){
-  if(!S.planImg) return;
+let lastFrame = 0;
+function frame(t){
+  requestAnimationFrame(frame);
+  if(!$('main').classList.contains('show') || !S.planImg) { lastFrame = t; return; }
+  const dt = Math.min(0.1, (t - lastFrame)/1000 || 0.016); lastFrame = t;
+  // glide the drawn dot and heading towards their true values
+  if(S.pos){
+    if(!disp.ok){ disp.x=S.pos.x; disp.y=S.pos.y; disp.ok=true; mapDirty=true; }
+    const k = 1 - Math.exp(-dt*10), dx = S.pos.x-disp.x, dy = S.pos.y-disp.y;
+    if(Math.abs(dx)+Math.abs(dy) > 0.05){ disp.x += dx*k; disp.y += dy*k; mapDirty = true; }
+  } else disp.ok = false;
+  const ph = planHeading();
+  if(ph!=null){
+    if(shownHead==null) shownHead = ph;
+    const d = angDiff(ph, shownHead);
+    if(Math.abs(d) > 0.2){ shownHead = norm(shownHead + d*(1-Math.exp(-dt*12))); mapDirty = true; }
+  } else shownHead = null;
+  if(follow && disp.ok && (view.cx!==disp.x || view.cy!==disp.y)){ view.cx = disp.x; view.cy = disp.y; mapDirty = true; }
+  const wantRot = S.mapMode==='heading' && shownHead!=null ? shownHead : 0;
+  if(Math.abs(angDiff(wantRot, view.rot)) > 0.1){ view.rot = norm(view.rot + angDiff(wantRot, view.rot)*(1-Math.exp(-dt*12))); mapDirty = true; }
+  if(mapDirty){ mapDirty = false; render(); }
+}
+requestAnimationFrame(frame);
+
+function render(){
   const d = devicePixelRatio||1, g = mctx;
   g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,map.width,map.height);
-  g.setTransform(d*view.s,0,0,d*view.s,d*view.tx,d*view.ty);
-  g.drawImage(S.planImg,0,0);
-  const ms = 12/view.s;
+  g.setTransform(d,0,0,d,0,0);
+  g.translate(cssW/2, cssH/2); g.rotate(viewR()); g.scale(view.s, view.s); g.translate(-view.cx, -view.cy);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(S.planImg, 0, 0);
+  const u = 1/view.s;                                   // one screen pixel in plan pixels
   if(S.trail.length>1){
     g.beginPath(); S.trail.forEach((p,i)=>i?g.lineTo(p.x,p.y):g.moveTo(p.x,p.y));
-    g.strokeStyle='rgba(10,132,255,.8)'; g.lineWidth=3/view.s; g.setLineDash([6/view.s,4/view.s]); g.stroke(); g.setLineDash([]);
+    if(disp.ok) g.lineTo(disp.x, disp.y);
+    g.strokeStyle='rgba(10,132,255,.8)'; g.lineWidth=3*u; g.setLineDash([6*u,4*u]); g.stroke(); g.setLineDash([]);
   }
-  S.anchors.forEach(a=>{ g.beginPath(); g.arc(a.x,a.y,5/view.s,0,7); g.fillStyle='#34c759'; g.fill(); });
-  const mk = 7/view.s;
-  (S.marks||[]).forEach(m=>{ g.beginPath(); g.moveTo(m.x,m.y-mk); g.lineTo(m.x+mk,m.y); g.lineTo(m.x,m.y+mk); g.lineTo(m.x-mk,m.y); g.closePath(); g.fillStyle='rgba(255,149,0,.9)'; g.fill(); g.lineWidth=1.5/view.s; g.strokeStyle='#fff'; g.stroke(); });
-  scalePts.forEach(p=>{ g.beginPath(); g.arc(p.x,p.y,6/view.s,0,7); g.fillStyle='#0a84ff'; g.fill(); });
-  if(S.pos) drawMarker(g, S.pos.x, S.pos.y, planHeading(), ms, S.fov);
+  S.anchors.forEach(a=>{ g.beginPath(); g.arc(a.x,a.y,5*u,0,7); g.fillStyle='#34c759'; g.fill(); });
+  const mk = 7*u;
+  (S.marks||[]).forEach(m=>{ g.beginPath(); g.moveTo(m.x,m.y-mk); g.lineTo(m.x+mk,m.y); g.lineTo(m.x,m.y+mk); g.lineTo(m.x-mk,m.y); g.closePath(); g.fillStyle='rgba(255,149,0,.9)'; g.fill(); g.lineWidth=1.5*u; g.strokeStyle='#fff'; g.stroke(); });
+  scalePts.forEach(p=>{ g.beginPath(); g.arc(p.x,p.y,6*u,0,7); g.fillStyle='#0a84ff'; g.fill(); });
+  if(disp.ok){
+    // how sure we are: grows with distance walked since the last correction
+    const unc = uncertaintyM();
+    if(S.pxPerM && unc!=null){
+      const rr = Math.max(unc*S.pxPerM, 10*u);
+      g.beginPath(); g.arc(disp.x, disp.y, rr, 0, 7); g.fillStyle='rgba(10,132,255,.12)'; g.fill();
+      g.lineWidth = 1.5*u; g.strokeStyle='rgba(10,132,255,.5)'; g.stroke();
+    }
+    drawMarker(g, disp.x, disp.y, shownHead, 13*u, S.fov);
+  }
+  // compass button shows where the top of the plan is
+  $('mapNorth').style.transform = `rotate(${-view.rot}deg)`;
+  $('mapFollow').classList.toggle('show', !follow && !!S.pos);
 }
 
 /* pan / pinch / tap */
-const ptrs = new Map(); let gest = null, moved = 0;
-map.addEventListener('pointerdown', e=>{ map.setPointerCapture(e.pointerId); ptrs.set(e.pointerId,{x:e.offsetX,y:e.offsetY}); moved=0; gest=null; });
+const ptrs = new Map(); let moved = 0;
+const local = e => { const r = map.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; };
+map.addEventListener('pointerdown', e=>{ map.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, local(e)); moved = 0; });
 map.addEventListener('pointermove', e=>{
   if(!ptrs.has(e.pointerId)) return;
-  const p = ptrs.get(e.pointerId), nx=e.offsetX, ny=e.offsetY;
-  if(ptrs.size===1){ view.tx += nx-p.x; view.ty += ny-p.y; moved += Math.abs(nx-p.x)+Math.abs(ny-p.y); }
-  else if(ptrs.size===2){
-    const [a,b] = [...ptrs.values()];
-    const other = a===p ? b : a;
-    const d0 = Math.hypot(p.x-other.x,p.y-other.y), d1 = Math.hypot(nx-other.x,ny-other.y);
-    if(d0>0){ const k=d1/d0, cx=(nx+other.x)/2, cy=(ny+other.y)/2; view.tx = cx-(cx-view.tx)*k; view.ty = cy-(cy-view.ty)*k; view.s*=k; }
+  const p = ptrs.get(e.pointerId), n = local(e);
+  if(ptrs.size===1){
+    const dx = n.x-p.x, dy = n.y-p.y; moved += Math.abs(dx)+Math.abs(dy);
+    if(moved > 10){
+      const a = toPlan(p.x,p.y), b = toPlan(n.x,n.y);
+      view.cx -= b.x-a.x; view.cy -= b.y-a.y; follow = false; mapDirty = true;
+    }
+  } else if(ptrs.size===2){
+    const other = [...ptrs.entries()].find(([id])=>id!==e.pointerId)[1];
+    const d0 = Math.hypot(p.x-other.x,p.y-other.y), d1 = Math.hypot(n.x-other.x,n.y-other.y);
+    if(d0>0){ zoomAt((n.x+other.x)/2, (n.y+other.y)/2, d1/d0); }
     moved += 99;
   }
-  p.x=nx; p.y=ny; draw();
+  p.x = n.x; p.y = n.y;
 });
+function zoomAt(sx, sy, k){
+  const before = toPlan(sx, sy);
+  view.s = Math.min(20, Math.max(0.02, view.s*k));
+  const after = toPlan(sx, sy);
+  if(!follow){ view.cx += before.x-after.x; view.cy += before.y-after.y; }
+  mapDirty = true;
+}
 const endPtr = e=>{
   if(!ptrs.has(e.pointerId)) return;
   const single = ptrs.size===1; ptrs.delete(e.pointerId);
-  if(single && moved<10) onTap(toPlan(e.offsetX,e.offsetY));
+  if(single && moved<10){ const l = local(e); onTap(toPlan(l.x, l.y)); }
 };
 map.addEventListener('pointerup', endPtr); map.addEventListener('pointercancel', e=>ptrs.delete(e.pointerId));
-map.addEventListener('wheel', e=>{ e.preventDefault(); const k=Math.exp(-e.deltaY*.0015); view.tx=e.offsetX-(e.offsetX-view.tx)*k; view.ty=e.offsetY-(e.offsetY-view.ty)*k; view.s*=k; draw(); },{passive:false});
+map.addEventListener('wheel', e=>{ e.preventDefault(); const l = local(e); zoomAt(l.x, l.y, Math.exp(-e.deltaY*.0015)); },{passive:false});
+// zoom so that about 40 m of the site fills the screen width, good for walking
+function zoomToWalk(){ if(S.pxPerM) view.s = Math.max(view.s, Math.min(4, cssW/(40*S.pxPerM))); }
+$('mapFollow').onclick = ()=>{ follow = true; zoomToWalk(); mapDirty = true; };
+$('mapNorth').onclick = ()=>{
+  S.mapMode = S.mapMode==='heading' ? 'north' : 'heading'; saveState();
+  toast(S.mapMode==='heading' ? 'Mặt bằng xoay theo hướng anh nhìn (hướng chụp luôn ở phía trên).' : 'Mặt bằng giữ cố định, phía trên bản vẽ ở trên.');
+  mapDirty = true;
+};
 
-/* ============ modes ============ */
+/* ============ setup modes: position, heading, scale, landmarks ============ */
+let mode = null, scalePts = [];
 function setHint(text, buttons=[]){
   $('hint').classList.toggle('show', !!text); $('hintText').textContent = text||'';
   $('hintRow').innerHTML=''; buttons.forEach(([t,fn,cls])=>{ const b=document.createElement('button'); b.textContent=t; if(cls) b.className=cls; b.onclick=fn; $('hintRow').appendChild(b); });
 }
 function startMode(m){
   mode = m; ['nPos','nDir'].forEach(id=>$(id).classList.remove('on'));
-  if(m==='pos'){ $('nPos').classList.add('on'); setHint((S.marks?.length?'Chạm chỗ anh đang đứng. Chạm gần mốc cam (cột, cổng) thì chấm tự bắt đúng vào mốc. ':'Chạm vào chỗ anh đang đứng trên mặt bằng. Có thể kéo hoặc chụm 2 ngón để phóng to. ') , [['Đánh dấu mốc',()=>startMode('mark')],['Hủy',cancelMode]]); }
-  else if(m==='mark'){ setHint('Chạm lên các cột, góc nhà, cổng... để đánh dấu mốc cam. Chạm lại vào mốc để xóa. Khi sửa vị trí, chạm gần mốc là chấm bắt đúng vào đó.', [['Xong',()=>startMode('pos'),'pri']]); }
+  if(m==='pos'){ follow = false; $('nPos').classList.add('on'); setHint((S.marks?.length?'Chạm chỗ anh đang đứng. Chạm gần mốc cam (cột, cổng) thì chấm tự bắt đúng vào mốc.':'Chạm vào chỗ anh đang đứng trên mặt bằng. Kéo hoặc chụm 2 ngón để phóng to cho chính xác.') , [['Đánh dấu mốc',()=>startMode('mark')],['Hủy',cancelMode]]); }
+  else if(m==='mark'){ follow = false; setHint('Chạm lên các cột, góc nhà, cổng... để đánh dấu mốc cam. Chạm lại vào mốc để xóa. Khi sửa vị trí, chạm gần mốc là chấm bắt đúng vào đó.', [['Xong',()=>startMode('pos'),'pri']]); }
   else if(m==='dir'){
     if(!S.pos){ toast('Đặt vị trí trước đã'); return startMode('pos'); }
-    ensureSensors();
+    ensureSensors(); follow = false;
     $('nDir').classList.add('on');
-    setHint('Đứng yên, cầm điện thoại dựng đứng và chĩa camera về một điểm dễ nhận ra (góc nhà, cột, cổng). Giữ nguyên rồi chạm điểm đó trên mặt bằng.', [['Hủy',cancelMode]]);
+    setHint('Đứng yên, cầm điện thoại dựng đứng, chĩa camera về một điểm XA và dễ nhận ra (góc nhà, cột, cổng, cách anh từ 10 m trở lên càng tốt). Giữ nguyên rồi chạm đúng điểm đó trên mặt bằng.', [['Hủy',cancelMode]]);
   }
-  else if(m==='scale1'){ scalePts=[]; setHint('Chạm điểm thứ nhất của một đoạn đã biết chiều dài (ví dụ 2 đầu một trục kích thước).', [['Hủy',cancelMode]]); draw(); }
-  else if(m==='scale2'){ setHint('Chạm điểm thứ hai.', [['Hủy',cancelMode]]); }
+  else if(m==='scale1'){ follow = false; scalePts=[]; setHint('Chạm điểm đầu của một kích thước dài đã biết (ví dụ 2 đầu một trục kích thước, càng dài càng chính xác).', [['Hủy',cancelMode]]); draw(); }
+  else if(m==='scale2'){ setHint('Chạm điểm cuối.', [['Hủy',cancelMode]]); }
 }
 function cancelMode(){ mode=null; scalePts=[]; setHint(''); ['nPos','nDir'].forEach(id=>$(id).classList.remove('on')); draw(); }
 function onTap(p){
@@ -523,46 +603,54 @@ function onTap(p){
     saveState(); draw(); return;
   }
   if(mode==='pos'){
-    let snapped = false;
-    let best=null, bd=1e9; (S.marks||[]).forEach(m=>{ const d=Math.hypot(m.x-p.x,m.y-p.y)*view.s; if(d<bd){bd=d;best=m;} });
+    let snapped = false, best=null, bd=1e9;
+    (S.marks||[]).forEach(m=>{ const d=Math.hypot(m.x-p.x,m.y-p.y)*view.s; if(d<bd){bd=d;best=m;} });
     if(best && bd<30){ p = {x:best.x, y:best.y}; snapped = true; }
     let msg = ''; try{ msg = learnFromFix(p); }catch(e){ console.error(e); }
-    S.pos = {...p}; S.trail.push({...p, fix:true}); if(S.trail.length>2000) S.trail.shift();
-    S.lastFix = {x:p.x, y:p.y, steps:S.steps};
+    setPos(p, true);
     addAnchor(p);
-    cancelMode(); saveState(); draw(); updateStatus();
+    cancelMode(); follow = true; saveState(); updateStatus();
     if(S.headOffset==null) setTimeout(()=>startMode('dir'),300);
-    else toast((snapped?'Đã đặt vị trí đúng vào mốc. ':'Đã đặt vị trí. ') + (msg||''), msg?4000:2200);
+    else { toast((snapped?'Đã đặt vị trí đúng vào mốc. ':'Đã đặt vị trí. ') + (msg||''), msg?4500:2200); autoTrack(); }
   } else if(mode==='dir'){
     if(devHead==null){ toast('Chưa đọc được la bàn. Kiểm tra quyền cảm biến.'); ensureSensors(true); return; }
+    const distPx = Math.hypot(p.x-S.pos.x, p.y-S.pos.y);
+    if(distPx*view.s < 25){ toast('Điểm này quá gần chỗ anh đứng, hãy chọn một điểm xa hơn để căn hướng chính xác.'); return; }
     const pa = Math.atan2(p.x-S.pos.x, -(p.y-S.pos.y))*R2D;
     S.headOffset = norm(pa - devHead);
-    cancelMode(); saveState(); draw(); updateStatus();
+    shownHead = null;
+    cancelMode(); follow = true; saveState(); updateStatus();
     toast('Đã căn hướng. Xoay điện thoại thử, hình quạt đỏ sẽ xoay theo.',3200);
-    if(S.pxPerM) setTimeout(autoTrack, 3300);
-    if(!S.pxPerM) setTimeout(()=>setHint('Để app tự di chuyển chấm đỏ khi anh đi, cần đặt tỷ lệ mặt bằng một lần.', [['Đặt tỷ lệ ngay',()=>startMode('scale1'),'pri'],['Để sau',cancelMode]]),600);
+    if(S.pxPerM) setTimeout(autoTrack, 1500);
+    else setTimeout(()=>setHint('Để app tự di chuyển chấm đỏ khi anh đi, cần đặt tỷ lệ mặt bằng một lần.', [['Đặt tỷ lệ ngay',()=>startMode('scale1'),'pri'],['Để sau',cancelMode]]),600);
   } else if(mode==='scale1'){ scalePts=[p]; draw(); startMode('scale2'); }
   else if(mode==='scale2'){ scalePts.push(p); draw(); setHint(''); openSheet('scaleSheet'); setTimeout(()=>$('scaleM').focus(),200); }
 }
+function setPos(p, isFix){
+  S.pos = {x:p.x, y:p.y};
+  S.trail.push({x:p.x, y:p.y, fix:!!isFix}); if(S.trail.length>3000) S.trail.splice(0, S.trail.length-3000);
+  if(isFix){ S.lastFix = {x:p.x, y:p.y, steps:S.steps}; walkedM = 0; disp.ok = false; }
+}
 $('nPos').onclick = ()=> mode==='pos'?cancelMode():startMode('pos');
 $('fixBtn').onclick = ()=> startMode('pos');
-// when the user corrects the dot after walking, learn step length and compass drift from the error
+// when the user corrects the dot after a fairly straight walk, learn step length and heading error from it
 function learnFromFix(p){
   const lf = S.lastFix; if(!lf || !S.pos || !S.pxPerM || useGps()) return '';
-  const n = S.steps - lf.steps; if(n < 12) return '';
+  const n = S.steps - lf.steps; if(n < 10) return '';
   const ex = S.pos.x-lf.x, ey = S.pos.y-lf.y, ax = p.x-lf.x, ay = p.y-lf.y;
   const est = Math.hypot(ex,ey), act = Math.hypot(ax,ay);
   if(est < 5*S.pxPerM || act < 5*S.pxPerM) return '';
-  // only learn when the walk was fairly straight (estimated path ≈ straight line)
-  let path = 0, start = S.trail.findIndex(t=>t.fix && Math.abs(t.x-lf.x)<.01 && Math.abs(t.y-lf.y)<.01);
-  if(start<0) return ''; for(let i=start+1;i<S.trail.length;i++) path += Math.hypot(S.trail[i].x-S.trail[i-1].x, S.trail[i].y-S.trail[i-1].y);
-  if(est < path*0.85) return '';
+  let path = 0, start = -1;
+  for(let i=S.trail.length-1;i>=0;i--) if(S.trail[i].fix){ start = i; break; }
+  if(start<0) return '';
+  for(let i=start+1;i<S.trail.length;i++) path += Math.hypot(S.trail[i].x-S.trail[i-1].x, S.trail[i].y-S.trail[i-1].y);
+  if(est < path*0.85) return '';                         // the walk had turns: can't tell length from direction error
   const ratio = Math.min(1.5, Math.max(0.65, act/est));
   const oldStep = S.stepLen;
   S.stepLen = Math.round(Math.min(1.2, Math.max(0.3, S.stepLen * (1 + (ratio-1)*0.6)))*100)/100;
   const dAng = angDiff(Math.atan2(ax,-ay)*R2D, Math.atan2(ex,-ey)*R2D);
   let out = '';
-  if(Math.abs(dAng) < 35 && S.headOffset!=null){ S.headOffset = norm(S.headOffset + dAng*0.5); if(Math.abs(dAng)>=4) out += `Lệch hướng ${Math.round(dAng)}°, đã bù một nửa. `; }
+  if(Math.abs(dAng) < 35 && S.headOffset!=null){ S.headOffset = norm(S.headOffset + dAng*0.6); if(Math.abs(dAng)>=4) out += `Hướng lệch ${Math.round(Math.abs(dAng))}°, đã tự bù. `; }
   if(Math.abs(S.stepLen-oldStep)>=0.01) out += `Bước chân chỉnh từ ${oldStep.toFixed(2)} thành ${S.stepLen.toFixed(2)} m.`;
   syncSettingsUI();
   return out;
@@ -577,14 +665,25 @@ $('scaleOk').onclick = ()=>{
   const m = parseFloat(String($('scaleM').value).replace(',','.')) * parseFloat($('scaleU').value);
   if(!(m>0) || scalePts.length<2){ toast('Nhập khoảng cách hợp lệ'); return; }
   const px = Math.hypot(scalePts[1].x-scalePts[0].x, scalePts[1].y-scalePts[0].y);
+  if(px < 20){ toast('Hai điểm quá gần nhau, hãy chọn một kích thước dài hơn.'); return; }
   S.pxPerM = px/m; closeSheet('scaleSheet'); cancelMode(); saveState(); syncSettingsUI(); fitGps();
   const wM = S.planW / S.pxPerM, hM = S.planH / S.pxPerM;
   toast(`Đã lưu tỷ lệ. Cả mặt bằng rộng khoảng ${wM>=100?Math.round(wM):wM.toFixed(1)} m × ${hM>=100?Math.round(hM):hM.toFixed(1)} m.` + (wM<5||wM>5000?' Con số này có vẻ sai, anh kiểm tra lại đơn vị (mm hay m).':''), 5000);
-  setTimeout(autoTrack, 5100);
+  follow = true; setTimeout(autoTrack, 1500);
 };
 
-/* ============ sensors: heading ============ */
-let sensorsOn = false, iosOffset = null, lastAbs = 0;
+/* ============ sensors: heading ============
+   Two sources are combined:
+   - the gyroscope (smooth, not disturbed by steel, but slowly drifts), from 'deviceorientation' on Android
+     and from alpha on iPhone;
+   - the compass (absolute, but swings near steel beams, machines, cars), from 'deviceorientationabsolute'
+     on Android and webkitCompassHeading on iPhone.
+   The gyroscope gives the shape of every turn; the compass only slowly corrects its drift, and is ignored
+   while it disagrees with the gyroscope (magnetic disturbance). */
+let sensorsOn = false, sensorT0 = 0, sensorP0 = 0, oriN = 0;
+let devHead = null;                    // fused heading of the rear camera, degrees from north, clockwise
+let relH = null, absH = null, absT = 0, fuseK = null, fuseT = 0, magBadUntil = 0;
+let magErr = 0, iosK = null, absEvents = 0, relEvents = 0, absS = null, fuseInit = false, disturbedSince = 0, relT0 = 0;
 function needIOSPerm(){ return typeof DeviceOrientationEvent!=='undefined' && typeof DeviceOrientationEvent.requestPermission==='function'; }
 async function ensureSensors(force){
   if(sensorsOn && !force) return;
@@ -597,62 +696,101 @@ $('permOk').onclick = async ()=>{
     const a = await DeviceOrientationEvent.requestPermission();
     if(typeof DeviceMotionEvent!=='undefined' && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission();
     if(a!=='granted'){ toast('Chưa được cấp quyền cảm biến'); return; }
-  }catch(e){ toast('Lỗi xin quyền: '+e.message); return; }
+  }catch(e){ /* some browsers have the function but don't need it */ }
   attachSensors();
 };
 function attachSensors(){
-  if(sensorsOn) return; sensorsOn = true; sensorT0 = Date.now();
-  if('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', e=>{ lastAbs=Date.now(); onOri(e,true); });
-  addEventListener('deviceorientation', e=>{ if(Date.now()-lastAbs<1000) return; onOri(e, e.absolute===true); });
+  if(sensorsOn) return; sensorsOn = true; sensorT0 = Date.now(); sensorP0 = performance.now();
+  addEventListener('deviceorientationabsolute', e=>onOri(e, true));
+  addEventListener('deviceorientation', e=>onOri(e, e.absolute===true));
   addEventListener('devicemotion', onMotion);
   if(!window.isSecureContext) toast('Cần mở app qua đường link https thì la bàn và camera mới chạy',4000);
 }
-// rear-camera heading from W3C Euler angles (compass frame: 0 = north, clockwise)
-function camHeading(al, be, ga){
+const screenAngle = () => (screen.orientation && typeof screen.orientation.angle==='number') ? screen.orientation.angle : (window.orientation||0);
+// heading of the rear camera; when the phone lies almost flat, of the top edge of the screen as the user sees it
+function headingFromEuler(al, be, ga){
   const a=al*D2R, b=be*D2R, c=ga*D2R;
   const cA=Math.cos(a), sA=Math.sin(a), cB=Math.cos(b), sB=Math.sin(b), cG=Math.cos(c), sG=Math.sin(c);
-  const m13 = cG*sA*sB + cA*sG, m23 = sA*sG - cA*cG*sB;
-  const ex = -m13, ny = -m23;              // rear camera (-Z) direction projected on ground
-  if(Math.hypot(ex,ny) > 0.35) return norm(Math.atan2(ex,ny)*R2D);
-  return norm(-al);                          // phone almost flat: use top edge
+  const m11 = cA*cG - sA*sB*sG, m12 = -cB*sA, m13 = cG*sA*sB + cA*sG;
+  const m21 = cG*sA + cA*sB*sG, m22 = cA*cB, m23 = sA*sG - cA*cG*sB;
+  const ce = -m13, cn = -m23, hz = Math.hypot(ce, cn);       // rear camera direction on the ground
+  const th = screenAngle()*D2R, ux = Math.sin(th), uy = Math.cos(th);
+  const ue = m11*ux + m12*uy, un = m21*ux + m22*uy;           // top of the screen on the ground
+  // blend smoothly between the two so there is no jump while tilting the phone
+  const w = Math.min(1, Math.max(0, (hz-0.25)/0.3));
+  const e = ce*w + ue*(1-w), n = cn*w + un*(1-w);
+  return norm(Math.atan2(e, n)*R2D);
 }
 function onOri(e, absolute){
   if(e.alpha==null) return;
   oriN++;
-  let h = camHeading(e.alpha, e.beta||0, e.gamma||0);
-  if(!absolute && e.webkitCompassHeading!=null){
-    // iOS: alpha is relative; keep an offset to true compass, refreshed when phone is near flat
-    const flatH = norm(-e.alpha);
-    if(Math.abs(e.beta)<50 && Math.abs(e.gamma)<50){
-      const off = angDiff(e.webkitCompassHeading, flatH);
-      iosOffset = iosOffset==null ? off : iosOffset + angDiff(off, iosOffset)*0.1;
+  const now = performance.now();
+  const h = headingFromEuler(e.alpha, e.beta||0, e.gamma||0);
+  if(absolute){ absH = h; absT = now; absEvents++; }
+  else {
+    relH = h; relEvents++;
+    if(e.webkitCompassHeading!=null && e.webkitCompassHeading>=0){
+      // iPhone: alpha is relative; webkitCompassHeading gives the compass for the top edge when the phone is not upright
+      if(Math.abs(e.beta||0) < 55){
+        const off = angDiff(e.webkitCompassHeading, norm(-e.alpha));
+        iosK = iosK==null ? off : iosK + angDiff(off, iosK)*0.2;
+      }
+      if(iosK!=null){ absH = norm(h + iosK); absT = now; absEvents++; }
     }
-    if(iosOffset==null) iosOffset = angDiff(e.webkitCompassHeading, flatH);
-    h = norm(h + iosOffset);
   }
-  devHead = devHead==null ? h : norm(devHead + angDiff(h, devHead)*0.25);
+  fuse(now);
 }
+function fuse(now){
+  if(relH==null){
+    // compass only (no gyroscope stream): smooth it
+    if(absH==null) return;
+    devHead = devHead==null ? absH : norm(devHead + angDiff(absH, devHead)*0.2);
+    return;
+  }
+  const dt = Math.min(0.5, (now - (fuseT||now))/1000); fuseT = now;
+  const fresh = absH!=null && now-absT < 1000;
+  if(fresh){
+    absS = absS==null ? absH : norm(absS + angDiff(absH, absS)*0.1);     // lightly smoothed compass
+    const target = angDiff(absS, relH);
+    if(!fuseInit){ fuseK = target; fuseInit = true; shownHead = null; }
+    else if(S.headSrc==='compass') fuseK += angDiff(target, fuseK)*Math.min(1, dt/0.3);
+    else if(S.headSrc!=='gyro'){
+      // the compass disagrees with the gyroscope by more than 12°: treat it as magnetic disturbance and ignore it,
+      // unless the disagreement has lasted 20 s (then the gyroscope has probably drifted and is slowly corrected)
+      const err = Math.abs(angDiff(angDiff(absH, relH), fuseK));   // raw compass, so turning quickly does not look like disturbance
+      if(err > 12){ if(!disturbedSince) disturbedSince = now; magBadUntil = now + 1500; }
+      else disturbedSince = 0;
+      if(err <= 12 || now - disturbedSince > 20000) fuseK += angDiff(target, fuseK)*Math.min(1, dt/20);
+      magErr = err;
+    }
+  }
+  // wait up to 1.5 s after the first gyroscope reading for the compass before using the gyroscope alone
+  if(!relT0) relT0 = now;
+  if(fuseK==null){ if(now - relT0 < 1500) return; fuseK = 0; }
+  devHead = norm(relH + fuseK);
+}
+const magBad = () => performance.now() < magBadUntil;
 
-/* ============ step detection (PDR) ============ */
-// Step detection.
-// - measures the up/down bounce of walking (acceleration along gravity)
-// - turning on the spot (fast rotation around the vertical) and tilting/twisting the phone are ignored,
-//   but the normal pitch wobble of a phone carried while walking is not
-// - steps must come 0.28–1.5 s apart, and 3 in a row are needed before the dot moves
+/* ============ walking: step detection ============
+   - measures the up/down bounce of walking (acceleration along gravity)
+   - turning on the spot and tilting/twisting the phone are ignored, the normal wobble of walking is not
+   - steps must come 0.28–1.5 s apart, and 3 in a row are needed before the dot moves
+   - each step moves the dot along the average direction held during that step */
 let gx = 0, gy = 0, gz = 9.8, vF = 0, rising = false, peak = 0, env = 1.2, lastD = 0, thr = 0.6;
-let lastTurn = 0, lastTilt = 0, streak = 0, pending = 0, lastCand = 0, yawNow = 0, tiltNow = 0;
+let lastTurn = 0, lastTilt = 0, streak = 0, pending = [], lastCand = 0, yawNow = 0, tiltNow = 0;
+let motionN = 0, liveSteps = 0, headSin = 0, headCos = 0, cadence = 1.8, walkedM = 0;
 const SENS = {high:0.4, mid:0.6, low:0.9};
 function onMotion(e){
   const a = e.accelerationIncludingGravity; if(!a || a.x==null) return;
   const now = Date.now(); motionN++;
   gx += (a.x-gx)*0.04; gy += (a.y-gy)*0.04; gz += (a.z-gz)*0.04;
   const gm = Math.hypot(gx,gy,gz) || 9.8, am = Math.hypot(a.x,a.y,a.z) || 9.8;
-  // how far the phone is tilted away from its recent position (degrees)
   tiltNow = Math.acos(Math.max(-1, Math.min(1, (a.x*gx+a.y*gy+a.z*gz)/(am*gm)))) * R2D;
   if(tiltNow > 25) lastTilt = now;
-  // turning speed around the vertical axis (degrees per second)
   const r = e.rotationRate;
   if(r){ yawNow = Math.abs(((r.beta||0)*gx + (r.gamma||0)*gy + (r.alpha||0)*gz)/gm); if(yawNow > 100) lastTurn = now; }
+  // direction held during this step
+  const ph = planHeading(); if(ph!=null){ headSin += Math.sin(ph*D2R); headCos += Math.cos(ph*D2R); }
   const v = (a.x*gx + a.y*gy + a.z*gz)/gm - gm;
   vF += (v-vF)*0.3;
   lastD = vF;
@@ -662,29 +800,36 @@ function onMotion(e){
   else if(rising && vF < thr*0.25){
     rising = false;
     const p = peak; peak = 0;
-    if(now - lastTurn < 300 || now - lastTilt < 300 || p > 20) return;   // turning, tilting or a knock
+    const dir = (headSin||headCos) ? norm(Math.atan2(headSin, headCos)*R2D) : planHeading();
+    headSin = headCos = 0;
+    if(now - lastTurn < 300 || now - lastTilt < 300 || p > 20) return;
     const dt = now - lastCand;
     if(dt < 280) return;
     lastCand = now;
-    if(dt > 1500){ streak = 1; pending = 1; return; }
+    if(dt > 1500){ streak = 1; pending = [dir]; return; }
+    cadence = cadence*0.8 + (1000/dt)*0.2;
     streak++;
-    if(streak < 3){ pending++; return; }
-    const n = pending + 1; pending = 0;
-    for(let i=0;i<n;i++){ liveSteps++; onStep(); }
+    pending.push(dir);
+    if(streak < 3) return;
+    const list = pending; pending = [];
+    list.forEach(d=>{ liveSteps++; onStep(d); });
   }
 }
-let motionN = 0, oriN = 0, liveSteps = 0, sensorT0 = 0;
-function onStep(){
+// step length grows a little with walking speed (faster steps are longer)
+const stepLenNow = () => S.stepLen * Math.min(1.15, Math.max(0.85, Math.sqrt(cadence/1.8)));
+function onStep(dir){
   if(!S.tracking || !S.pos) return;
   S.steps++;
-  if(useGps()) { updateStatus(); return; }
-  const ph = planHeading();
-  if(ph==null || !S.pxPerM){ updateStatus(); return; }
-  const dpx = S.stepLen * S.pxPerM;
-  S.pos = {x: S.pos.x + Math.sin(ph*D2R)*dpx, y: S.pos.y - Math.cos(ph*D2R)*dpx};
-  S.trail.push({...S.pos}); if(S.trail.length>2000) S.trail.shift();
-  updateStatus(); draw(); savePosSoon();
+  if(useGps()) return;
+  if(dir==null || !S.pxPerM) return;
+  const L = stepLenNow(), dpx = L * S.pxPerM;
+  setPos({x: S.pos.x + Math.sin(dir*D2R)*dpx, y: S.pos.y - Math.cos(dir*D2R)*dpx}, false);
+  walkedM += L;
+  savePosSoon();
 }
+// rough position uncertainty in metres: starts at 1 m after a correction, grows with distance walked
+function uncertaintyM(){ if(!S.pos || useGps()) return null; return 1 + walkedM*0.06 + (magBad()?2:0); }
+
 function stopTracking(){ S.tracking=false; $('nTrack').classList.remove('on'); $('nTrackT').textContent='Bắt đầu đi'; $('fixBtn').classList.remove('show'); }
 let saveT; function savePosSoon(){ clearTimeout(saveT); saveT=setTimeout(saveState,1500); }
 function readyToTrack(){ return S.pos && S.headOffset!=null && (S.pxPerM || useGps()); }
@@ -696,7 +841,7 @@ $('nTrack').onclick = (auto)=>{
   ensureSensors(); S.tracking = auto===true ? true : !S.tracking;
   $('nTrack').classList.toggle('on', S.tracking); $('nTrackT').textContent = S.tracking ? 'Đang theo dõi' : 'Bắt đầu đi';
   $('fixBtn').classList.toggle('show', S.tracking);
-  if(S.tracking){ if(!S.lastFix && S.pos) S.lastFix = {x:S.pos.x, y:S.pos.y, steps:S.steps}; if(S.pos && !S.trail.some(t=>t.fix)) S.trail.push({...S.pos, fix:true}); startGps(); toast('Đã bật theo dõi. Cầm điện thoại hướng về phía trước khi đi. Nếu chấm đỏ lệch, bấm "Sửa vị trí".',3500); }
+  if(S.tracking){ if(!S.lastFix && S.pos) S.lastFix = {x:S.pos.x, y:S.pos.y, steps:S.steps}; if(S.pos && !S.trail.some(t=>t.fix)) S.trail.push({...S.pos, fix:true}); follow = true; zoomToWalk(); startGps(); toast('Đã bật theo dõi. Cầm máy hướng về phía trước khi đi. Đi ngang qua cột, cổng thì bấm "Sửa vị trí" chạm lại cho đúng, app sẽ tự học để lần sau chính xác hơn.',4500); }
   updateStatus();
 };
 
@@ -754,7 +899,8 @@ $('sClearAnch').onclick = ()=>{ S.anchors=[]; gpsT=null; saveState(); syncSettin
 /* ============ status ============ */
 function updateStatus(){
   const ph = planHeading();
-  $('stHead').textContent = devHead==null ? 'chưa có' : Math.round(devHead)+'° '+dirName(devHead) + (S.headOffset==null?' (chưa căn)':'');
+  $('stHead').textContent = devHead==null ? 'chưa có' : Math.round(devHead)+'° '+dirName(devHead) + (S.headOffset==null?' (chưa căn)':'') + (magBad()?' · nhiễu từ':'');
+  const u = uncertaintyM(); $('stUnc').textContent = u==null ? '--' : '±' + (u<10?u.toFixed(1):Math.round(u)) + ' m';
   $('stSteps').textContent = liveSteps;
   showWhy();
   $('stSrc').textContent = !S.tracking ? 'tạm dừng' : useGps() ? 'GPS' : 'đếm bước';
@@ -770,11 +916,12 @@ setInterval(()=>{
   const px = S.pxPerM ? (S.stepLen*S.pxPerM).toFixed(1) : '-';
   $('diag').textContent =
     `Cảm biến: ${sensorsOn?'bật':'CHƯA BẬT'} · chuyển động ${mRate} lần/giây · la bàn ${oriN?'có':'KHÔNG'}\n` +
-    `Nhún: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · chuỗi ${streak} · bước đếm ${liveSteps}\n` +
+    `Hướng: con quay ${relH==null?'KHÔNG':Math.round(relH)+'°'} · la bàn ${absH==null?'KHÔNG':Math.round(absH)+'°'} · bù ${fuseK==null?'-':Math.round(fuseK)+'°'} · ${magBad()?'NHIỄU TỪ (bỏ la bàn)':'la bàn ổn'} · nguồn ${S.headSrc}\n` +
+    `Nhún: ${lastD.toFixed(2)} (ngưỡng ${thr.toFixed(2)}) · chuỗi ${streak} · nhịp ${cadence.toFixed(1)}/s · bước đếm ${liveSteps}\n` +
     `Xoay ngang ${Math.round(yawNow)}°/s${Date.now()-lastTurn<300?' (ĐANG QUAY, bỏ qua)':''} · nghiêng ${Math.round(tiltNow)}°${Date.now()-lastTilt<300?' (ĐANG NGHIÊNG, bỏ qua)':''}\n` +
     `Theo dõi: ${S.tracking?'ĐANG BẬT':'tắt'} · nguồn ${useGps()?'GPS':'bước'} · vị trí ${S.pos?'có':'KHÔNG'} · căn hướng ${S.headOffset!=null?'có':'KHÔNG'}\n` +
     `GPS: ${S.gpsMode==='on'?'bật':'tắt'} · điểm neo ${S.anchors.length} · ${gpsT?'đã khớp mặt bằng':'chưa khớp'}\n` +
-    `Tỷ lệ: ${S.pxPerM?S.pxPerM.toFixed(3)+' điểm ảnh/m, mặt bằng rộng '+(S.planW/S.pxPerM).toFixed(1)+' m':'CHƯA ĐẶT'} · 1 bước = ${S.stepLen} m = ${px} điểm ảnh\n` +
+    `Tỷ lệ: ${S.pxPerM?S.pxPerM.toFixed(3)+' điểm ảnh/m, mặt bằng rộng '+(S.planW/S.pxPerM).toFixed(1)+' m':'CHƯA ĐẶT'} · 1 bước ≈ ${stepLenNow().toFixed(2)} m = ${px} điểm ảnh · đã đi ${walkedM.toFixed(1)} m từ lần sửa cuối\n` +
     `Bấm vào thanh trạng thái để ẩn.`;
 }, 250);
 function showWhy(){
@@ -800,7 +947,7 @@ function showWhy(){
 function openSheet(id){ $(id).classList.add('show'); $(id).dataset.t = Date.now(); }
 function closeSheet(id){ $(id).classList.remove('show'); }
 function syncSettingsUI(){
-  $('sStep').value = S.stepLen; $('sSens').value = S.sens||'mid'; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||''; $('sAskNote').value = S.askNote===false?'0':'1';
+  $('sStep').value = S.stepLen; $('sHead').value = S.headSrc||'fuse'; $('sSens').value = S.sens||'mid'; $('sFov').value = S.fov; $('sInset').value = S.inset; $('sSize').value = S.insetPct; $('sGps').value = S.gpsMode; $('sProject').value = S.project||''; $('sAskNote').value = S.askNote===false?'0':'1';
   $('anchorN').textContent = S.anchors.length;
   $('scaleTxt').textContent = S.pxPerM ? (`Đã đặt: cả mặt bằng rộng khoảng ${(S.planW/S.pxPerM).toFixed(1)} m.` + (gpsT?' (tính từ GPS)':'')) : 'Chưa đặt tỷ lệ. Cần đặt để app biết mỗi bước đi bao xa trên mặt bằng.';
 }
@@ -809,7 +956,7 @@ $('sClose').onclick = ()=>{
   S.stepLen = Math.min(1.2,Math.max(.3, parseFloat($('sStep').value)||.7));
   S.fov = Math.min(120,Math.max(20, parseFloat($('sFov').value)||65));
   S.inset = $('sInset').value; S.insetPct = Math.min(50,Math.max(15, parseFloat($('sSize').value)||30));
-  S.sens = $('sSens').value; S.gpsMode = $('sGps').value; S.project = $('sProject').value.trim(); S.askNote = $('sAskNote').value==='1';
+  S.sens = $('sSens').value; S.headSrc = $('sHead').value; S.gpsMode = $('sGps').value; S.project = $('sProject').value.trim(); S.askNote = $('sAskNote').value==='1';
   const pr = projects.find(x=>x.id===curPid); if(pr && S.project && pr.name!==S.project){ pr.name = S.project; saveProjects(); }
   $('planName').textContent = S.project || S.planName || 'Mặt bằng';
   saveState(); closeSheet('setSheet'); draw();
@@ -1244,6 +1391,8 @@ $('galPdf').onclick = async ()=>{
 };
 
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveState(); });
+// read-only hooks for automated tests
+window.__planCam = {S, view, toScreen, toPlan, get head(){ return devHead; }, get disp(){ return disp; }, get fuse(){ return {relH, absH, fuseK, magErr}; }};
 
 /* ============ offline ============ */
 async function checkOffline(){
